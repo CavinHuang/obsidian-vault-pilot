@@ -123,7 +123,7 @@ function isLocalUrl(url: string): boolean {
 }
 
 function stripAnsi(s: string): string {
-  // eslint-disable-next-line no-control-regex
+  // eslint-disable-next-line no-control-regex -- CLI 输出的 ANSI 转义序列包含实际控制字符，需要先移除再解析。
   return s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").trim();
 }
 

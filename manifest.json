@@ -1,8 +1,8 @@
 {
   "id": "vaultpilot-workbench",
   "name": "VaultPilot Workbench",
-  "version": "1.0.1",
-  "minAppVersion": "1.5.0",
+  "version": "1.0.2",
+  "minAppVersion": "1.8.7",
   "description": "Manage daily focus, quick capture, RSS reading, AI assistance, and vault organization from one workbench.",
   "author": "Mason",
   "isDesktopOnly": true

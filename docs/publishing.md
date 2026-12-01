@@ -5,7 +5,7 @@
 ## 发布版本
 
 1. 更新 `manifest.json` 和 `package.json` 的 `version`，在 `versions.json` 增加该版本到 `minAppVersion` 的映射。
-2. 在隔离的测试笔记库中检查启用、工作台、捕捉、设置、停用和重启；涉及批量写入的功能先在测试数据上验证。`minAppVersion` 目前沿用导入值 1.5.0，尚未证明该最低版本覆盖所有功能。
+2. 在隔离的测试笔记库中检查启用、工作台、捕捉、设置、停用和重启；涉及批量写入的功能先在测试数据上验证。`minAppVersion` 自 1.0.2 起为 1.8.7，与使用的官方语言 API 一致。
 3. 运行 `pnpm install --frozen-lockfile` 和 `pnpm verify`，提交并推送 main，等待三个平台 CI 通过。
 4. 创建并推送与 manifest 完全一致的标签，例如 `git tag 1.0.0` 与 `git push origin 1.0.0`。
 5. Release 工作流重新检查并构建，在草稿中附上 `main.js`、`manifest.json`、`styles.css`。下载核对后正式发布草稿；已发布版本禁止覆盖，修复应增加版本。

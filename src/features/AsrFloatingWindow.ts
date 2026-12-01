@@ -89,19 +89,15 @@ export class AsrFloatingWindow {
           const maxTop = Math.max(40, window.innerHeight - 160);
           host.style.left = `${Math.max(12, Math.min(maxLeft, pos.left))}px`;
           host.style.top = `${Math.max(36, Math.min(maxTop, pos.top))}px`;
-          host.style.right = "auto";
-          host.style.bottom = "auto";
+          // CSS 负责停靠方式，拖动逻辑只写入动态坐标。
+          host.classList.add("is-positioned");
           return;
         }
       }
     } catch {
       // ignore storage errors
     }
-    // Default clean bottom-right docking above Obsidian status bar
-    host.style.right = "26px";
-    host.style.bottom = "48px";
-    host.style.left = "auto";
-    host.style.top = "auto";
+    // 未保存坐标时，由 vp-asr-float-host 的默认 CSS 停靠在右下角。
   }
 
   private startDrag(e: React.PointerEvent<HTMLDivElement>): void {
@@ -116,9 +112,7 @@ export class AsrFloatingWindow {
 
     this.hostEl.style.left = `${rect.left}px`;
     this.hostEl.style.top = `${rect.top}px`;
-    this.hostEl.style.right = "auto";
-    this.hostEl.style.bottom = "auto";
-    this.hostEl.classList.add("is-dragging");
+    this.hostEl.classList.add("is-positioned", "is-dragging");
 
     window.addEventListener("pointermove", this.onPointerMoveBound);
     window.addEventListener("pointerup", this.onPointerUpBound);

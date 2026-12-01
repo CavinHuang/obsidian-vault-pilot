@@ -73,7 +73,9 @@ export class VaultPilotSettingTab extends PluginSettingTab {
     const ic = left.createSpan({ cls: "vp-svg-icon vp-accent-icon" });
     setIcon(ic, icon);
     const txWrap = left.createDiv();
-    txWrap.createEl("h3", { text: title, cls: "vp-card-title" });
+    // 设置标题使用官方结构，保留原视觉类以维持卡片层级。
+    const heading = new Setting(txWrap).setName(title).setHeading().setClass("vp-settings-heading");
+    heading.nameEl.addClass("vp-card-title");
     txWrap.createDiv({ text: desc, cls: "vp-card-hint" });
 
     const badgeCls =
@@ -367,7 +369,11 @@ export class VaultPilotSettingTab extends PluginSettingTab {
     const heroIc = heroMain.createSpan({ cls: "vp-modal-icon-badge vp-svg-icon vp-accent-icon" });
     setIcon(heroIc, "compass");
     const heroTx = heroMain.createDiv();
-    heroTx.createEl("h2", { text: "VaultPilot 2.0 工作台与全局美化配置", cls: "vp-settings-hero-title" });
+    const heroHeading = new Setting(heroTx)
+      .setName("VaultPilot 2.0 工作台与全局美化配置")
+      .setHeading()
+      .setClass("vp-settings-heading");
+    heroHeading.nameEl.addClass("vp-settings-hero-title");
     heroTx.createDiv({
       text: "按模块精细掌控多 Agent AI 接入、画风皮肤、全局 Obsidian 界面美化、语音小窗与凭证护栏",
       cls: "vp-settings-hero-sub",
@@ -951,7 +957,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
     }
 
     // 2B. 画风、强调色、圆角与层次深度
-    readBody.createEl("h4", { text: "界面画风与色彩细节", cls: "vp-wxlink-settings-subhead" });
+    new Setting(readBody)
+      .setName("界面画风与色彩细节")
+      .setHeading()
+      .setClass("vp-settings-heading vp-wxlink-settings-subhead");
 
     new Setting(readBody)
       .setName("画风皮肤（Visual Style）")
@@ -1058,7 +1067,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       );
 
     // 2C. 封面与背景配图（Hero 与全局壁纸共用）
-    readBody.createEl("h4", { text: "封面与背景配图（Hero 与全局壁纸共用）", cls: "vp-wxlink-settings-subhead" });
+    new Setting(readBody)
+      .setName("封面与背景配图（Hero 与全局壁纸共用）")
+      .setHeading()
+      .setClass("vp-settings-heading vp-wxlink-settings-subhead");
 
     new Setting(readBody)
       .setName("工作台头图模式（Hero Mode）")
@@ -1301,7 +1313,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
     }
 
     // 2D. 全局背景与磨砂质感
-    readBody.createEl("h4", { text: "全局背景与磨砂质感", cls: "vp-wxlink-settings-subhead" });
+    new Setting(readBody)
+      .setName("全局背景与磨砂质感")
+      .setHeading()
+      .setClass("vp-settings-heading vp-wxlink-settings-subhead");
 
     const currentGlassMode: GlassMode = s.readingTheme.glassMode ?? "wallpaper-glass";
     const glassDesc = isMac
@@ -1502,7 +1517,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
     }
 
     // 2E. 正文阅读与工作台排版
-    readBody.createEl("h4", { text: "正文阅读与布局排版", cls: "vp-wxlink-settings-subhead" });
+    new Setting(readBody)
+      .setName("正文阅读与布局排版")
+      .setHeading()
+      .setClass("vp-settings-heading vp-wxlink-settings-subhead");
 
     new Setting(readBody)
       .setName("启用全局阅读与实时预览排版增强（推荐）")
@@ -2286,11 +2304,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       );
 
     // 微信调用 Agent 问答子区
-    const wxAgentHeading = wxBody.createEl("h4", {
-      text: "微信调用 Agent 问答（实时检索库与待办）",
-      cls: "vp-wxlink-settings-subhead",
-    });
-    void wxAgentHeading;
+    new Setting(wxBody)
+      .setName("微信调用 Agent 问答（实时检索库与待办）")
+      .setHeading()
+      .setClass("vp-settings-heading vp-wxlink-settings-subhead");
 
     new Setting(wxBody)
       .setName("启用微信 Agent 问答")

@@ -1576,7 +1576,8 @@ button.vp-bento-kpi-tile:hover,
   flex-wrap: wrap;
 }
 
-.vp-card-title {
+.vp-card-title,
+.vp-settings-heading .vp-card-title {
   margin: 0;
   font-size: 14.5px;
   font-weight: 700;
@@ -3538,7 +3539,8 @@ body.vp-glass-window .vp-gov-check-row.is-selected {
   flex-direction: column;
   gap: 3px;
 }
-.vp-settings-hero-title {
+.vp-settings-hero-title,
+.vp-settings-heading .vp-settings-hero-title {
   margin: 0;
   font-size: 17px;
   font-weight: 800;
@@ -8264,7 +8266,7 @@ body.vp-chrome-theme ::-webkit-scrollbar-thumb:hover {
 .vp-asr-float-host {
   position: fixed;
   right: 26px;
-  bottom: 52px;
+  bottom: 48px;
   z-index: 45; /* Above workspace & desk-pet, safely below Obsidian modals */
   font-family: var(--vp-font-sans);
   color: var(--text-normal);
@@ -16182,4 +16184,43 @@ body.vp-glass-window .workspace-leaf-content[data-type="vault-pilot-rss"] .view-
 
 .vp-gl-spin-inline svg {
   animation: vp-gl-spin 0.9s linear infinite;
+}
+
+/* 市场审核修复：静态布局归 CSS 所有，动态坐标仍由交互更新。 */
+.vp-asr-float-host.is-positioned {
+  right: auto;
+  bottom: auto;
+}
+.vp-reading-rail-container {
+  position: relative;
+}
+body.vp-glass-aurora,
+body.vp-glass-window {
+  --vp-glass-wallpaper-url: none;
+}
+.vp-wechat-clipboard-fallback {
+  position: fixed;
+  left: -9999px;
+}
+/* Setting 标题保留原卡片字号与子区分隔，去除新增控件容器的默认留白。 */
+.setting-item.vp-settings-heading {
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+.vp-settings-heading .setting-item-info {
+  margin: 0;
+}
+.vp-settings-heading .setting-item-control {
+  display: none;
+}
+.setting-item.vp-settings-heading.vp-wxlink-settings-subhead {
+  margin: 18px 0 8px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--vp-hairline-strong);
+}
+.vp-wxlink-settings-subhead .setting-item-name {
+  font-size: inherit;
+  font-weight: inherit;
+  color: inherit;
 }

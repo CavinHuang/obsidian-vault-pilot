@@ -13,8 +13,17 @@
     "isolatedModules": true,
     "strictNullChecks": true,
     "jsx": "react-jsx",
-    "lib": ["DOM", "ES2022"]
+    "lib": [
+      "DOM",
+      "ES2022"
+    ],
+    "noEmit": true
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx"],
-  "exclude": ["src/wxlink/vendor/**"]
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx"
+  ],
+  "exclude": [
+    "src/wxlink/vendor/**"
+  ]
 }

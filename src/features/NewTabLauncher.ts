@@ -1,4 +1,4 @@
-import { setIcon, TFile, WorkspaceLeaf } from "obsidian";
+import { sanitizeHTMLToDom, setIcon, TFile, WorkspaceLeaf } from "obsidian";
 import type VaultPilotPlugin from "../main";
 import { getUniqueFilePath } from "../utils/paths";
 
@@ -329,7 +329,10 @@ export class NewTabLauncher {
     const horizonEl = document.createElement("div");
     horizonEl.className = "vp-nt-horizon";
     const initialDark = document.body.classList.contains("theme-dark");
-    horizonEl.innerHTML = initialDark ? buildDarkHorizonSvg() : buildLightHorizonSvg();
+    // SVG 字符串也必须经官方消毒器解析，避免直接 HTML 注入。
+    horizonEl.replaceChildren(
+      sanitizeHTMLToDom(initialDark ? buildDarkHorizonSvg() : buildLightHorizonSvg())
+    );
     stageEl.appendChild(horizonEl);
 
     // 4. Low-key corner "知识脉冲" pill
@@ -406,7 +409,9 @@ export class NewTabLauncher {
       const nextDark = document.body.classList.contains("theme-dark");
       if (nextDark !== state.isDark) {
         state.isDark = nextDark;
-        horizonEl.innerHTML = nextDark ? buildDarkHorizonSvg() : buildLightHorizonSvg();
+        horizonEl.replaceChildren(
+          sanitizeHTMLToDom(nextDark ? buildDarkHorizonSvg() : buildLightHorizonSvg())
+        );
       }
       state.drawFrame();
     };

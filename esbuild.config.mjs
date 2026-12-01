@@ -1,6 +1,6 @@
 import esbuild from "esbuild";
 import process from "process";
-import builtins from "builtin-modules";
+import { builtinModules } from "node:module";
 import fs from "node:fs/promises";
 import path from "path";
 
@@ -39,8 +39,7 @@ const context = await esbuild.context({
     "@lezer/highlight",
     "@lezer/lr",
     "node:*",
-    ...builtins,
-    ...builtins.map((b) => `node:${b}`),
+    ...builtinModules,
   ],
   format: "cjs",
   target: "es2022",

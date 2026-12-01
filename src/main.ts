@@ -1342,7 +1342,7 @@ export default class VaultPilotPlugin extends Plugin {
       const wallpaperUrl = this.resolveActiveWallpaperUrl();
       if (rt.glassBackdrop === "aurora" || !wallpaperUrl) {
         cl.add("vp-glass-aurora");
-        document.body.style.setProperty("--vp-glass-wallpaper-url", "none");
+        document.body.style.removeProperty("--vp-glass-wallpaper-url");
       } else {
         cl.add("vp-glass-photo");
         if (wpBlur === 0) {
@@ -1360,7 +1360,7 @@ export default class VaultPilotPlugin extends Plugin {
       this.applyWindowTransparency("wallpaper-glass");
     } else {
       cl.add("vp-glass-window", rt.glassMode === "window-mica" ? "vp-glass-mica" : "vp-glass-acrylic");
-      document.body.style.setProperty("--vp-glass-wallpaper-url", "none");
+      document.body.style.removeProperty("--vp-glass-wallpaper-url");
       document.body.style.setProperty("--vp-glass-alpha", alpha.toFixed(2));
       document.body.style.setProperty("--vp-glass-blur", `${blurPx}px`);
       this.applyWindowTransparency(rt.glassMode);
@@ -2138,7 +2138,7 @@ export default class VaultPilotPlugin extends Plugin {
         leaf = this.app.workspace.getRightLeaf(false) ?? this.app.workspace.getLeaf(true);
       }
       await leaf.setViewState({ type: VIEW_TYPE_ASR, active: true });
-      this.app.workspace.revealLeaf(leaf);
+      await this.app.workspace.revealLeaf(leaf);
     } catch {
       await this.openAsrView();
     }
@@ -2159,7 +2159,7 @@ export default class VaultPilotPlugin extends Plugin {
     if (leaf.view instanceof AICopilotView) {
       leaf.view.applyLaunch(options, sourceFile);
     }
-    this.app.workspace.revealLeaf(leaf);
+    await this.app.workspace.revealLeaf(leaf);
   }
 
   async openWorkbenchView(
@@ -2175,7 +2175,7 @@ export default class VaultPilotPlugin extends Plugin {
       await leaf.setViewState({ type: VIEW_TYPE_WORKBENCH, active: true });
     }
     if (leaf.view instanceof WorkbenchView) leaf.view.setSubView(subView, govTab);
-    this.app.workspace.revealLeaf(leaf);
+    await this.app.workspace.revealLeaf(leaf);
   }
 
   async openGovernanceView(tab: GovernanceTabId = "inbox"): Promise<void> {
@@ -2189,7 +2189,7 @@ export default class VaultPilotPlugin extends Plugin {
       leaf = this.app.workspace.getRightLeaf(false);
       if (leaf) await leaf.setViewState({ type: VIEW_TYPE_MEMO_STREAM, active: true });
     }
-    if (leaf) this.app.workspace.revealLeaf(leaf);
+    if (leaf) await this.app.workspace.revealLeaf(leaf);
   }
 
   async openAsrView(): Promise<void> {
@@ -2199,7 +2199,7 @@ export default class VaultPilotPlugin extends Plugin {
       leaf = this.app.workspace.getRightLeaf(false);
       if (leaf) await leaf.setViewState({ type: VIEW_TYPE_ASR, active: true });
     }
-    if (leaf) this.app.workspace.revealLeaf(leaf);
+    if (leaf) await this.app.workspace.revealLeaf(leaf);
   }
 
   async openWeChatPublisherView(): Promise<void> {
@@ -2209,7 +2209,7 @@ export default class VaultPilotPlugin extends Plugin {
       leaf = this.app.workspace.getLeaf(true);
       await leaf.setViewState({ type: VIEW_TYPE_WECHAT_PUBLISHER, active: true });
     }
-    this.app.workspace.revealLeaf(leaf);
+    await this.app.workspace.revealLeaf(leaf);
   }
 
   async openSecretVault(): Promise<void> {
@@ -2219,7 +2219,7 @@ export default class VaultPilotPlugin extends Plugin {
       leaf = this.app.workspace.getLeaf(true);
       await leaf.setViewState({ type: VIEW_TYPE_SECRET_VAULT, active: true });
     }
-    this.app.workspace.revealLeaf(leaf);
+    await this.app.workspace.revealLeaf(leaf);
   }
 
   async openTempoView(): Promise<void> {
@@ -2229,7 +2229,7 @@ export default class VaultPilotPlugin extends Plugin {
       leaf = this.app.workspace.getLeaf(true);
       await leaf.setViewState({ type: VIEW_TYPE_TEMPO, active: true });
     }
-    this.app.workspace.revealLeaf(leaf);
+    await this.app.workspace.revealLeaf(leaf);
   }
 
   async openRssView(): Promise<void> {
@@ -2239,7 +2239,7 @@ export default class VaultPilotPlugin extends Plugin {
       leaf = this.app.workspace.getLeaf(true);
       await leaf.setViewState({ type: VIEW_TYPE_RSS, active: true });
     }
-    this.app.workspace.revealLeaf(leaf);
+    await this.app.workspace.revealLeaf(leaf);
   }
 
   async openWXLinkView(): Promise<void> {
@@ -2249,7 +2249,7 @@ export default class VaultPilotPlugin extends Plugin {
       leaf = this.app.workspace.getLeaf(true);
       await leaf.setViewState({ type: VIEW_TYPE_WXLINK, active: true });
     }
-    this.app.workspace.revealLeaf(leaf);
+    await this.app.workspace.revealLeaf(leaf);
   }
 
   openQuickCapture(initialType: CaptureTypeId = "memo"): void {

@@ -2,6 +2,28 @@
 
 [![CI](https://github.com/CavinHuang/obsidian-vault-pilot/actions/workflows/ci.yml/badge.svg)](https://github.com/CavinHuang/obsidian-vault-pilot/actions/workflows/ci.yml)
 
+## Overview
+
+VaultPilot Workbench brings daily focus, quick capture, RSS reading, AI assistance, and vault organization into one Obsidian desktop plugin. Use the command palette to open the workbench, capture a note or task, read subscribed feeds, or inspect vault organization issues. Review the folder mappings, project names, subscriptions, and provider settings before use: some defaults come from the original author's personal workflow. Back up your vault before running bulk organization operations.
+
+### Requirements and installation
+
+Requires **Obsidian 1.8.7 or later on desktop**. Mobile is not supported because the plugin uses Node.js and desktop integrations. The plugin identifier is `vaultpilot-workbench`. While community review is pending, download `main.js`, `manifest.json`, and `styles.css` from the same GitHub release and copy them into `.obsidian/plugins/vaultpilot-workbench/` inside your vault. Enable the plugin in Obsidian's Community plugins settings.
+
+### Network access, accounts, and privacy
+
+Basic vault organization does not require a plugin account. Optional integrations can require third-party accounts, API keys, or paid usage:
+
+- AI features send prompts and selected note context to the provider configured in settings, such as OpenAI, DeepSeek, Anthropic, Gemini, OpenRouter, Moonshot, DashScope, Zhipu, a custom compatible API, or a local Ollama server. Check the selected provider's privacy and pricing policies.
+- Speech transcription sends audio to the configured OpenAI-compatible endpoint, including OpenAI, Groq, SiliconFlow, or a local service.
+- RSS reading contacts configured feeds, article and image hosts; curated feeds use `https://rss.qiaomu.ai`.
+- Optional WeChat bridging uses `ilinkai.weixin.qq.com` and `novac2c.cdn.weixin.qq.com` for login, messages, and attachments. AI replies also contact the configured AI provider.
+- Local CLI integration searches executable locations outside the vault, including PATH and user-home locations, and launches the selected Agent. That Agent can access files and network services according to its own configuration and permissions.
+
+Plugin configuration, API keys, and local focus/task activity records are stored through Obsidian plugin data. Do not publish your plugin `data.json` or vault credentials. The local activity service has no activity-upload endpoint in the current source. Original source credit: Mason; repository maintenance: CavinHuang. Distributed under the MIT license, with bundled dependency notices in `THIRD_PARTY_NOTICES.md`.
+
+## 中文说明
+
 在 Obsidian 中管理今日焦点、快速捕捉、RSS 阅读、AI 协作与笔记库整理。
 
 插件 ID：`vaultpilot-workbench`。目前仅支持桌面端，不支持 Obsidian 手机端。原始源码署名 Mason，当前仓库由 CavinHuang 维护，使用 [MIT 许可证](LICENSE)。
@@ -25,7 +47,7 @@
 3. 在 Obsidian 设置中允许社区插件，重新加载后启用 **VaultPilot Workbench**。
 4. 通过命令面板打开工作台或快速捕捉，并在设置中配置所需功能。
 
-Manifest 记录的最低版本为 Obsidian 1.5.0；历史最低版本及各功能的完整运行时兼容性仍需实机验证。构建 CI 不能代替 Obsidian 内的加载与交互验收。
+最低支持 Obsidian 1.8.7，与当前语言 API 的版本要求一致；构建 CI 不能代替 Obsidian 内的加载与交互验收。
 
 1.0.1 起使用新的插件标识。之前手动安装到 `vault-pilot` 目录的用户，请先备份插件数据，停用旧版本后再安装新版本；不会自动搬移旧目录的数据。
 
@@ -53,7 +75,7 @@ pnpm verify
 pnpm build
 ```
 
-`pnpm verify` 包含 TypeScript 检查、构建工具 ESLint、工程脚本回归、生产构建和发布附件校验。ESLint 当前覆盖 `.mjs` 工具文件；源码的 Obsidian 市场规则审核不包含在这个 lint 命令中。
+`pnpm verify` 包含 TypeScript 检查、构建工具 ESLint、工程脚本回归、生产构建和发布附件校验。ESLint 同时覆盖构建工具、插件源码的市场阻断规则与 React Hooks。`pnpm lint` 输出阻断错误，`pnpm lint:review` 展示其余警告；社区实际审查结果以市场页面为准。
 
 `pnpm build` 只生成根目录的 `main.js`，不会部署。显式部署需要指定插件目录：
 

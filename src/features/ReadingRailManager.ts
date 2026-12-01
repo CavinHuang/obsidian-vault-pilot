@@ -254,7 +254,7 @@ export class ReadingRailManager {
     if (!container) return;
 
     if (getComputedStyle(container).position === "static") {
-      container.style.position = "relative";
+      container.classList.add("vp-reading-rail-container");
     }
 
     this.activeView = view;
@@ -267,7 +267,6 @@ export class ReadingRailManager {
       topbar.setAttribute("aria-hidden", "true");
       const fill = document.createElement("div");
       fill.className = "vp-reading-topbar-fill";
-      fill.style.width = "0%";
       topbar.appendChild(fill);
       container.appendChild(topbar);
       this.topbarEl = topbar;
@@ -410,6 +409,7 @@ export class ReadingRailManager {
     }
     this.railEl?.remove();
     this.topbarEl?.remove();
+    this.activeView?.contentEl.classList.remove("vp-reading-rail-container");
 
     this.railEl = null;
     this.canvasEl = null;

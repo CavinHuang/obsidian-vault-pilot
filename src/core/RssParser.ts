@@ -584,7 +584,7 @@ function parseXmlDocument(raw: string): Document {
   const stripped = raw
     .replace(/^\uFEFF/, "")
     // Strip illegal XML 1.0 control characters
-    // eslint-disable-next-line no-control-regex
+    // eslint-disable-next-line no-control-regex -- RSS 清洗需移除 XML 不允许的控制字符，同时保留正常文本。
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "")
     .trim();
 
