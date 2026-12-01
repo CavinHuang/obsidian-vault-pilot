@@ -13,7 +13,7 @@ async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vault-pilot-release-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   for (const [name, value] of Object.entries({
-    "manifest.json": { id: "vault-pilot", version: "1.0.0", minAppVersion: "1.5.0" },
+    "manifest.json": { id: "vaultpilot-workbench", version: "1.0.0", minAppVersion: "1.5.0" },
     "package.json": { version: "1.0.0" },
     "versions.json": { "1.0.0": "1.5.0" },
   })) await writeFile(path.join(root, name), JSON.stringify(value));
@@ -50,7 +50,7 @@ test("release rejects missing and empty assets", async (t) => {
 test("build leaves vault untouched; deployment needs an explicit path and copies all assets", async (t) => {
   const temp = await mkdtemp(path.join(os.tmpdir(), "vault-pilot-deploy-"));
   t.after(() => rm(temp, { recursive: true, force: true }));
-  const destination = path.join(temp, "vault-pilot");
+  const destination = path.join(temp, "vaultpilot-workbench");
   const env = { ...process.env, VAULT_PLUGIN_DIR: destination };
   await exec(process.execPath, ["esbuild.config.mjs", "production"], { env });
   await assert.rejects(access(destination), /ENOENT/);

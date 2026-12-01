@@ -2,7 +2,7 @@
 
 ## 范围与所有者
 
-- 仓库：CavinHuang/obsidian-vault-pilot，用户确认后创建为公开；保留 manifest 的 vault-pilot 标识及 Mason 署名。
+- 仓库：CavinHuang/obsidian-vault-pilot，用户确认后创建为公开；使用 manifest 标识 vaultpilot-workbench，保留 Mason 署名。
 - 用户已于 2026-12-01 确认拥有开源及市场发布授权，采用 MIT 许可证，完成正式 Release 后提交市场。
 - manifest.json 是插件版本与最低 Obsidian 版本的来源；package.json 与 versions.json 必须与它一致。
 - GitHub Actions 负责检查和构建，Release 只携带 main.js、manifest.json、styles.css。
@@ -40,3 +40,12 @@
 源码与 manifest → 只读构建检查 → 三文件 artifact → 有写权限的草稿 Release job → 维护者检查并正式发布 → Obsidian Community 审核。
 
 资料核对日期：2026-12-01。
+
+## 2026-12-01：市场标识冲突修复
+
+- 提交表单返回 `An entry with this ID already exists.`；现有条目 https://community.obsidian.md/plugins/vault-pilot 属于 cowxzzz-a11y，是已归档的 Canvas/视频插件，与本仓库不同。归档不释放标识。
+- manifest 唯一标识改为 `vaultpilot-workbench`；显示名称与 GitHub 仓库名保持不变。
+- 发布 1.0.1，不覆盖既有 1.0.0 发布包。README 的安装和部署目录同步为新标识。
+- RSS 缓存路径优先使用 manifest.dir；缺失时从 vault.configDir 与 manifest.id 构造，避免继续写入旧插件目录。已有微信桥接采用同一规则。
+- 视图类型、CSS、命令名和业务数据格式保持原契约；变更只涉及市场标识与插件文件归属。手动安装旧标识的用户需先备份并自行迁移插件数据，不自动移动用户文件。
+- 验收：pnpm verify、三平台 CI、1.0.1 Release 附件，以及重新提交市场的返回结果。

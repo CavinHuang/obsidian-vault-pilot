@@ -25,7 +25,7 @@
 
 - 已有公开仓库、README、MIT LICENSE、默认分支根目录 manifest。源码保留 Mason 署名；维护者已确认拥有开源及市场发布授权。
 - 根目录 manifest 与 Release manifest 一致，三个附件以独立文件上传，标签等于版本且无 v 前缀。
-- 插件 id 为 `vault-pilot`，需由目录确认唯一性；仓库名可以包含 obsidian，但插件 id 不能。
+- 插件 id 为 `vaultpilot-workbench`；旧 id `vault-pilot` 已被其他插件占用，不能复用；仓库名可以包含 obsidian，但插件 id 不能。
 - 使用 Node/Electron 能力，保持 `isDesktopOnly: true`。
 - README 已披露 AI、转写、RSS、微信桥接、CLI 库外访问及第三方账户费用。
 - 仍需以社区自动审核和实际 Obsidian 验收确认源码规则、第三方声明与最低版本兼容性；CI 通过不代表市场审核通过。若按 fork 提交，还需满足官方对原作者公开可验证授权或停更接管的要求。

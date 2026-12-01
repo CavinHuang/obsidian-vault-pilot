@@ -262,12 +262,13 @@ export class RssService {
   constructor(private plugin: VaultPilotPlugin) {}
 
   private getCacheFilePath(): string {
-    const dir = this.plugin.manifest.dir || ".obsidian/plugins/vault-pilot";
+    // 市场标识更改后，回退路径也须跟随 manifest，不能将缓存写入其他插件的目录。
+    const dir = this.plugin.manifest.dir || `${this.plugin.app.vault.configDir}/plugins/${this.plugin.manifest.id}`;
     return normalizePath(`${dir}/rss-cache.json`);
   }
 
   private getBodiesFilePath(): string {
-    const dir = this.plugin.manifest.dir || ".obsidian/plugins/vault-pilot";
+    const dir = this.plugin.manifest.dir || `${this.plugin.app.vault.configDir}/plugins/${this.plugin.manifest.id}`;
     return normalizePath(`${dir}/rss-bodies.json`);
   }
 

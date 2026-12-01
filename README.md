@@ -4,7 +4,7 @@
 
 在 Obsidian 中管理今日焦点、快速捕捉、RSS 阅读、AI 协作与笔记库整理。
 
-插件 ID：`vault-pilot`。目前仅支持桌面端，不支持 Obsidian 手机端。原始源码署名 Mason，当前仓库由 CavinHuang 维护，使用 [MIT 许可证](LICENSE)。
+插件 ID：`vaultpilot-workbench`。目前仅支持桌面端，不支持 Obsidian 手机端。原始源码署名 Mason，当前仓库由 CavinHuang 维护，使用 [MIT 许可证](LICENSE)。
 
 ## 功能
 
@@ -21,11 +21,13 @@
 社区市场上架前可以手动安装：
 
 1. 从 [GitHub Releases](https://github.com/CavinHuang/obsidian-vault-pilot/releases) 下载同一版本的 `main.js`、`manifest.json`、`styles.css`。
-2. 将三个文件放到笔记库的 `.obsidian/plugins/vault-pilot/` 目录。
+2. 将三个文件放到笔记库的 `.obsidian/plugins/vaultpilot-workbench/` 目录。
 3. 在 Obsidian 设置中允许社区插件，重新加载后启用 **VaultPilot Workbench**。
 4. 通过命令面板打开工作台或快速捕捉，并在设置中配置所需功能。
 
 Manifest 记录的最低版本为 Obsidian 1.5.0；历史最低版本及各功能的完整运行时兼容性仍需实机验证。构建 CI 不能代替 Obsidian 内的加载与交互验收。
+
+1.0.1 起使用新的插件标识。之前手动安装到 `vault-pilot` 目录的用户，请先备份插件数据，停用旧版本后再安装新版本；不会自动搬移旧目录的数据。
 
 ## 网络、账户与文件访问
 
@@ -57,12 +59,12 @@ pnpm build
 
 ```sh
 # macOS / Linux
-VAULT_PLUGIN_DIR="/absolute/path/to/vault/.obsidian/plugins/vault-pilot" pnpm deploy
+VAULT_PLUGIN_DIR="/absolute/path/to/vault/.obsidian/plugins/vaultpilot-workbench" pnpm deploy
 ```
 
 ```powershell
 # Windows PowerShell
-$env:VAULT_PLUGIN_DIR = "C:\path\to\vault\.obsidian\plugins\vault-pilot"
+$env:VAULT_PLUGIN_DIR = "C:\path\to\vault\.obsidian\plugins\vaultpilot-workbench"
 pnpm deploy
 ```
 
