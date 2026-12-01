@@ -1,0 +1,9 @@
+{
+  "id": "vault-pilot",
+  "name": "VaultPilot Workbench",
+  "version": "1.0.0",
+  "minAppVersion": "1.5.0",
+  "description": "Manage daily focus, quick capture, RSS reading, AI assistance, and vault organization from one workbench.",
+  "author": "Mason",
+  "isDesktopOnly": true
+}
