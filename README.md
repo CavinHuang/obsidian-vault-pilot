@@ -53,9 +53,9 @@ Plugin configuration, API keys, and local focus/task activity records are stored
 
 ## Screenshots / 界面截图
 
-Captured in Obsidian 1.15.0 with an isolated demo vault. Notes, conversations, and cached feed articles are synthetic examples; the AI screenshot uses offline mode and does not demonstrate a live provider response.
+The workbench, AI, and settings screenshots were captured in Obsidian 1.15.0 with an isolated demo vault and synthetic notes/conversation. The AI screenshot uses offline mode and does not demonstrate a live provider response. The RSS screenshot was provided by the user and shows their selected feed layout.
 
-以下为独立演示库中的真实界面截图。笔记、会话和 RSS 缓存均为合成示例；AI 截图使用离线模式，不代表真实供应商回复。
+工作台、AI 和设置截图来自 Obsidian 1.15.0 独立演示库，笔记与会话为合成示例；AI 截图使用离线模式，不代表真实供应商回复。RSS 截图由用户提供，展示其订阅分组与阅读布局。
 
 ### Workbench / 工作台
 
@@ -79,7 +79,7 @@ Feed groups, read and starred states, calendar, and reading activity.
 
 订阅分组、已读与收藏状态、日历及阅读活动。
 
-![RSS reader with cached demo articles / RSS 阅读器与演示文章缓存](docs/screenshots/rss-reader.png)
+![RSS reader with feed groups and visual cards / RSS 阅读器订阅分组与图文卡片](docs/screenshots/rss-reader.png)
 
 ### Appearance settings / 外观设置
 
