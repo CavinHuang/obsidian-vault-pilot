@@ -1,5 +1,5 @@
 import { ItemView, Notice, TFile, WorkspaceLeaf } from "obsidian";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot, Root } from "react-dom/client";
 import type VaultPilotPlugin from "../main";
 import type { ConnState, WXLinkOutboxItem } from "../wxlink/WXLinkService";
@@ -56,17 +56,31 @@ const WXLinkApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: number }> =
   const [agentTesting, setAgentTesting] = useState(false);
   const [localTick, setLocalTick] = useState(0);
 
+  const loadRequestRef = useRef(0);
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
   const reloadData = useCallback(async () => {
-    setConnState(svc.getConnState());
-    setBotState({ ...svc.getState() });
-    setAgentStatus(svc.agentBridge.getStatus());
-    setAgentLogs(svc.agentBridge.getRecentLogs());
-    const [preview, outbox] = await Promise.all([
-      svc.readTodayInboxPreview(),
-      svc.listOutboxItems(),
-    ]);
-    setInboxPreview(preview);
-    setOutboxItems(outbox);
+    const request = ++loadRequestRef.current;
+    try {
+      setConnState(svc.getConnState());
+      setBotState({ ...svc.getState() });
+      setAgentStatus(svc.agentBridge.getStatus());
+      setAgentLogs(svc.agentBridge.getRecentLogs());
+      const [preview, outbox] = await Promise.all([
+        svc.readTodayInboxPreview(),
+        svc.listOutboxItems(),
+      ]);
+      // 状态通知与手动刷新可能交错，旧预览不得覆盖新结果。
+      if (!mountedRef.current || request !== loadRequestRef.current) return;
+      setInboxPreview(preview);
+      setOutboxItems(outbox);
+    } catch {
+      if (mountedRef.current && request === loadRequestRef.current) new Notice("加载微信桥接数据失败，请重试");
+    }
   }, [svc]);
 
   useEffect(() => {
@@ -80,15 +94,27 @@ const WXLinkApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: number }> =
   }, [svc, reloadData]);
 
   const recentDailyNotes = useMemo(
-    () => svc.listRecentNotes(s.inboxFolder, 14, false),
+    () => {
+      // 文件与服务状态可原地变化，保留外部刷新和预览变化的失效语义。
+      void refreshSignal; void localTick; void inboxPreview.content;
+      return svc.listRecentNotes(s.inboxFolder, 14, false);
+    },
     [svc, s.inboxFolder, refreshSignal, localTick, inboxPreview.content],
   );
   const recentArticles = useMemo(
-    () => svc.listRecentNotes(s.articleFolder, 30, true),
+    () => {
+      // 文件与服务状态可原地变化，保留外部刷新和预览变化的失效语义。
+      void refreshSignal; void localTick; void inboxPreview.content;
+      return svc.listRecentNotes(s.articleFolder, 30, true);
+    },
     [svc, s.articleFolder, refreshSignal, localTick, inboxPreview.content],
   );
   const recentSingleNotes = useMemo(
-    () => svc.listRecentNotes(s.singleNoteFolder, 30, true),
+    () => {
+      // 文件与服务状态可原地变化，保留外部刷新和预览变化的失效语义。
+      void refreshSignal; void localTick; void inboxPreview.content;
+      return svc.listRecentNotes(s.singleNoteFolder, 30, true);
+    },
     [svc, s.singleNoteFolder, refreshSignal, localTick, inboxPreview.content],
   );
 

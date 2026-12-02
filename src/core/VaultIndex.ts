@@ -279,40 +279,53 @@ export class VaultIndex {
   }
 
   async getRssPulse(): Promise<RssPulse> {
-    const rssDataPath = ".obsidian/plugins/qiaomu-ai-rss/data.json";
+    const rssDataPath = normalizePath(`${this.app.vault.configDir}/plugins/qiaomu-ai-rss/data.json`);
+    const unavailable: RssPulse = { available: false, unreadCount: 0, totalCount: 0, topUnread: [] };
+    const isRecord = (value: unknown): value is Record<string, unknown> =>
+      value !== null && typeof value === "object" && !Array.isArray(value);
     try {
-      const exists = await this.app.vault.adapter.exists(rssDataPath);
-      if (!exists) {
-        return { available: false, unreadCount: 0, totalCount: 0, topUnread: [] };
-      }
+      if (!(await this.app.vault.adapter.exists(rssDataPath))) return unavailable;
       const raw = await this.app.vault.adapter.read(rssDataPath);
-      const data = JSON.parse(raw);
-      const readSet = new Set<string>(Array.isArray(data.readIds) ? data.readIds : []);
+      const data: unknown = JSON.parse(raw);
+      if (!isRecord(data) || !Array.isArray(data.entries)) return unavailable;
+      const readSet = new Set<string>(
+        Array.isArray(data.readIds) ? data.readIds.filter((id): id is string => typeof id === "string") : []
+      );
       const sourceNames = new Map<string, string>();
       if (Array.isArray(data.sources)) {
-        for (const s of data.sources) {
-          if (s?.id && s?.name) sourceNames.set(s.id, s.name);
+        for (const source of data.sources) {
+          if (isRecord(source) && typeof source.id === "string" && typeof source.name === "string") {
+            sourceNames.set(source.id, source.name);
+          }
         }
       }
 
-      const entries: any[] = Array.isArray(data.entries) ? data.entries : [];
-      const unread = entries.filter((e) => e && e.id && !readSet.has(e.id));
-      const topUnread: RssEntrySummary[] = unread.slice(0, 6).map((e) => ({
-        id: String(e.id),
-        title: String(e.title || "无标题"),
-        sourceName: sourceNames.get(e.sourceId) || String(e.sourceName || e.sourceId || "RSS"),
-        url: String(e.link || e.url || ""),
-        publishedAt: e.publishedAt || e.isoDate || "",
-      }));
-
+      // 外部插件 JSON 不可信；跳过损坏记录，保持有效条目的原有顺序与未读语义。
+      const entries: RssEntrySummary[] = [];
+      for (const entry of data.entries) {
+        if (!isRecord(entry) || typeof entry.id !== "string" || !entry.id) continue;
+        const fields = ["title", "sourceId", "sourceName", "link", "url", "publishedAt", "isoDate"] as const;
+        if (fields.some((key) => entry[key] !== undefined && typeof entry[key] !== "string")) continue;
+        const text = (key: typeof fields[number]): string => typeof entry[key] === "string" ? entry[key] : "";
+        entries.push({
+          id: entry.id,
+          title: text("title") || "无标题",
+          sourceName: sourceNames.get(text("sourceId")) || text("sourceName") || text("sourceId") || "RSS",
+          url: text("link") || text("url"),
+          publishedAt: text("publishedAt") || text("isoDate"),
+        });
+      }
+      const unread = entries.filter((entry) => !readSet.has(entry.id));
       return {
         available: true,
         unreadCount: unread.length,
         totalCount: entries.length,
-        topUnread,
+        topUnread: unread.slice(0, 6),
       };
-    } catch {
-      return { available: false, unreadCount: 0, totalCount: 0, topUnread: [] };
+    } catch (error) {
+      // 不记录解析原文或堆栈中的外部数据，保留失败来源与错误类别供排查。
+      console.warn("VaultPilot: legacy RSS data could not be read", error instanceof Error ? error.name : "UnknownError");
+      return unavailable;
     }
   }
 

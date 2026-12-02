@@ -1,3 +1,4 @@
+import { uiAction } from "../utils/uiAction";
 import { sanitizeHTMLToDom, setIcon, TFile, WorkspaceLeaf } from "obsidian";
 import type VaultPilotPlugin from "../main";
 import { getUniqueFilePath } from "../utils/paths";
@@ -184,7 +185,6 @@ function buildDarkHorizonSvg(): string {
 
 export class NewTabLauncher {
   private mountedStages = new Set<MountedNewTabStage>();
-  private visHandler: (() => void) | null = null;
 
   constructor(private plugin: VaultPilotPlugin) {}
 
@@ -200,17 +200,6 @@ export class NewTabLauncher {
         stage.destroy();
         this.mountedStages.delete(stage);
       }
-    }
-
-    if (!this.visHandler) {
-      this.visHandler = () => {
-        if (!document.hidden) {
-          for (const st of this.mountedStages) {
-            if (st.isVisible) st.drawFrame();
-          }
-        }
-      };
-      document.addEventListener("visibilitychange", this.visHandler);
     }
 
     const leaves = this.plugin.app.workspace.getLeavesOfType("empty");
@@ -250,6 +239,9 @@ export class NewTabLauncher {
     viewContentEl: HTMLElement | null,
     emptyStateEl: HTMLElement | null
   ): MountedNewTabStage {
+    // 每个 stage 跟随所属 leaf 的窗口，弹出页的计时器和可见性不能借用主窗口。
+    const document = host.ownerDocument;
+    const window = host.win;
     const stageEl = document.createElement("div");
     stageEl.className = "vp-nt-stage";
 
@@ -269,21 +261,21 @@ export class NewTabLauncher {
         label: "新建笔记",
         run: () =>
           this.runObsidianCommand("file-explorer:new-file", () => {
-            this.plugin.captureService.openOrCreateDailyNote(true);
+            uiAction(() => this.plugin.captureService.openOrCreateDailyNote(true))();
           }),
       },
       {
         icon: "layout-grid",
         label: "新建数据库",
         run: () => {
-          this.createNewBase(leaf);
+          uiAction(() => this.createNewBase(leaf))();
         },
       },
       {
         icon: "layout-panel-left",
         label: "新建白板",
         run: () => {
-          this.createNewCanvas(leaf);
+          uiAction(() => this.createNewCanvas(leaf))();
         },
       },
       {
@@ -347,7 +339,7 @@ export class NewTabLauncher {
     cornerPill.append(pillIc, pillLabel);
     cornerPill.addEventListener("click", (e) => {
       e.stopPropagation();
-      this.plugin.openWorkbenchView("pulse");
+      uiAction(() => this.plugin.openWorkbenchView("pulse"))();
     });
     stageEl.appendChild(cornerPill);
 
@@ -444,7 +436,13 @@ export class NewTabLauncher {
       state.drawFrame();
     }, 125);
 
+    const onVisibilityChange = () => {
+      if (!document.hidden && state.isVisible) state.drawFrame();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     state.destroy = () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       if (state.intervalId !== null) {
         window.clearInterval(state.intervalId);
         state.intervalId = null;
@@ -653,10 +651,6 @@ export class NewTabLauncher {
   }
 
   cleanup(): void {
-    if (this.visHandler) {
-      document.removeEventListener("visibilitychange", this.visHandler);
-      this.visHandler = null;
-    }
     for (const stage of this.mountedStages) {
       stage.destroy();
     }

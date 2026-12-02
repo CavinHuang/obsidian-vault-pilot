@@ -1,5 +1,5 @@
 import { ItemView, TFile, WorkspaceLeaf } from "obsidian";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { createRoot, Root } from "react-dom/client";
 import type VaultPilotPlugin from "../main";
 import { HeroBannerPreset, WorkbenchWidthPreset } from "../settings/types";
@@ -82,6 +82,8 @@ const WorkbenchApp: React.FC<WorkbenchProps> = ({
   ]);
 
   const availableHeroes = useMemo(() => {
+    // Vault 文件集合可原地变化，外部刷新必须重新解析封面。
+    void refreshSignal;
     const result: (HeroBannerPreset & { resourceUrl: string })[] = [];
     const seen = new Set<string>();
 
@@ -150,7 +152,7 @@ const WorkbenchApp: React.FC<WorkbenchProps> = ({
     settings.readingTheme.heroFocalY,
   ]);
 
-  const loadData = (bumpLocal = false) => {
+  const loadData = useCallback((bumpLocal = false) => {
     setLoading(true);
     try {
       setPipeline(plugin.pipelineService.getPipelineSummary());
@@ -168,11 +170,11 @@ const WorkbenchApp: React.FC<WorkbenchProps> = ({
     } finally {
       setLoading(false);
     }
-  };
+  }, [plugin]);
 
   useEffect(() => {
     loadData(false);
-  }, [refreshSignal]);
+  }, [refreshSignal, loadData]);
 
   const openFile = async (path: string, line?: number) => {
     const file = plugin.app.vault.getAbstractFileByPath(path);

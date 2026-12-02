@@ -1,3 +1,4 @@
+import { uiAction } from "../utils/uiAction";
 import { MarkdownView, Notice } from "obsidian";
 import type VaultPilotPlugin from "../main";
 import { DEFAULT_SETTINGS } from "../settings/defaults";
@@ -108,13 +109,13 @@ export class ReadingSettingsPopover {
       ) as HTMLButtonElement | undefined;
 
       if (!triggerBtn) {
-        triggerBtn = document.createElement("button");
+        triggerBtn = actionsEl.ownerDocument.createElement("button");
         triggerBtn.type = "button";
         triggerBtn.className = "vp-reading-trigger clickable-icon view-action";
         triggerBtn.setAttribute("aria-haspopup", "dialog");
         triggerBtn.setAttribute("aria-expanded", "false");
 
-        const glyph = document.createElement("span");
+        const glyph = actionsEl.ownerDocument.createElement("span");
         glyph.className = "vp-reading-trigger-glyph";
         glyph.textContent = "Aa";
         triggerBtn.appendChild(glyph);
@@ -175,21 +176,24 @@ export class ReadingSettingsPopover {
     triggerBtn.classList.add("is-open");
     triggerBtn.setAttribute("aria-expanded", "true");
 
-    const pop = document.createElement("div");
+    // 弹出窗口的锚点、浮层和监听必须属于同一文档，否则坐标与关闭事件会串窗。
+    const ownerDocument = triggerBtn.ownerDocument;
+    const ownerWindow = triggerBtn.win;
+    const pop = ownerDocument.createElement("div");
     pop.className = "vp-reading-popover";
     pop.setAttribute("role", "dialog");
     pop.setAttribute("aria-label", "阅读排版设置");
     pop.addEventListener("pointerdown", (e) => e.stopPropagation());
 
     this.buildPopoverContents(pop);
-    document.body.appendChild(pop);
+    ownerDocument.body.appendChild(pop);
     this.popoverEl = pop;
     this.refreshPopoverState();
     this.positionPopover();
 
     this.docPointerDownHandler = (e: PointerEvent) => {
-      const target = e.target;
-      if (!(target instanceof Node)) return;
+      const target = e.target as Node | null;
+      if (!target?.instanceOf(Node)) return;
       if (this.popoverEl?.contains(target) || this.anchorBtn?.contains(target)) return;
       this.close();
     };
@@ -207,24 +211,26 @@ export class ReadingSettingsPopover {
       this.positionPopover();
     };
 
-    document.addEventListener("pointerdown", this.docPointerDownHandler);
-    document.addEventListener("keydown", this.docKeyDownHandler);
-    window.addEventListener("resize", this.winResizeHandler);
+    ownerDocument.addEventListener("pointerdown", this.docPointerDownHandler);
+    ownerDocument.addEventListener("keydown", this.docKeyDownHandler);
+    ownerWindow.addEventListener("resize", this.winResizeHandler);
   }
 
   /** Closes the popover, removes global listeners, and flushes any pending slider save. */
   close(): void {
     this.flushPendingSave();
+    const ownerDocument = this.popoverEl?.ownerDocument;
+    const ownerWindow = this.popoverEl?.win;
     if (this.docPointerDownHandler) {
-      document.removeEventListener("pointerdown", this.docPointerDownHandler);
+      ownerDocument?.removeEventListener("pointerdown", this.docPointerDownHandler);
       this.docPointerDownHandler = null;
     }
     if (this.docKeyDownHandler) {
-      document.removeEventListener("keydown", this.docKeyDownHandler);
+      ownerDocument?.removeEventListener("keydown", this.docKeyDownHandler);
       this.docKeyDownHandler = null;
     }
     if (this.winResizeHandler) {
-      window.removeEventListener("resize", this.winResizeHandler);
+      ownerWindow?.removeEventListener("resize", this.winResizeHandler);
       this.winResizeHandler = null;
     }
     if (this.popoverEl) {
@@ -249,10 +255,13 @@ export class ReadingSettingsPopover {
   /** Removes the popover and all injected header triggers on plugin unload. */
   cleanup(): void {
     this.close();
-    document.querySelectorAll(".vp-reading-trigger, .vp-note-width-switch").forEach((el) => el.remove());
+    this.plugin.app.workspace.iterateAllLeaves((leaf) => {
+      leaf.view.containerEl.querySelectorAll(".vp-reading-trigger, .vp-note-width-switch").forEach((el) => el.remove());
+    });
   }
 
   private buildPopoverContents(pop: HTMLElement): void {
+    const document = pop.ownerDocument;
     const header = document.createElement("div");
     header.className = "vp-rp-head";
     const title = document.createElement("span");
@@ -262,7 +271,7 @@ export class ReadingSettingsPopover {
     resetBtn.type = "button";
     resetBtn.className = "vp-rp-reset-btn";
     resetBtn.textContent = "恢复默认";
-    resetBtn.addEventListener("click", () => void this.resetTypographyDefaults());
+    resetBtn.addEventListener("click", uiAction(() => this.resetTypographyDefaults()));
     header.append(title, resetBtn);
     pop.appendChild(header);
 
@@ -282,7 +291,7 @@ export class ReadingSettingsPopover {
       hint.className = "vp-rp-seg-hint";
       hint.textContent = opt.hint;
       btn.append(lbl, hint);
-      btn.addEventListener("click", () => void this.updateWidth(opt.id));
+      btn.addEventListener("click", uiAction(() => this.updateWidth(opt.id)));
       widthGrid.appendChild(btn);
       this.widthButtons.set(opt.id, btn);
     }
@@ -305,7 +314,7 @@ export class ReadingSettingsPopover {
       lbl.className = "vp-rp-font-label";
       lbl.textContent = opt.label;
       btn.append(preview, lbl);
-      btn.addEventListener("click", () => void this.updateFontPreset(opt.id));
+      btn.addEventListener("click", uiAction(() => this.updateFontPreset(opt.id)));
       fontGrid.appendChild(btn);
       this.fontButtons.set(opt.id, btn);
     }
@@ -357,6 +366,7 @@ export class ReadingSettingsPopover {
   }
 
   private createSection(parent: HTMLElement, titleText: string, isTypography: boolean): HTMLElement {
+    const document = parent.ownerDocument;
     const section = document.createElement("div");
     section.className = "vp-rp-section";
     if (isTypography) this.typoSections.push(section);
@@ -383,6 +393,7 @@ export class ReadingSettingsPopover {
       onValue: (next: number, immediateSave: boolean) => void;
     }
   ): { input: HTMLInputElement; readout: HTMLElement } {
+    const document = parent.ownerDocument;
     const section = document.createElement("div");
     section.className = "vp-rp-section";
     this.typoSections.push(section);
@@ -432,6 +443,7 @@ export class ReadingSettingsPopover {
     labelText: string,
     onChange: (checked: boolean) => Promise<void>
   ): HTMLInputElement {
+    const document = parent.ownerDocument;
     const row = document.createElement("label");
     row.className = "vp-rp-toggle-row";
     const label = document.createElement("span");
@@ -446,7 +458,7 @@ export class ReadingSettingsPopover {
     track.className = "vp-rp-switch-track";
     wrap.append(input, track);
 
-    input.addEventListener("change", () => void onChange(input.checked));
+    input.addEventListener("change", uiAction(() => onChange(input.checked)));
     row.append(label, wrap);
     parent.appendChild(row);
     return input;
@@ -498,6 +510,7 @@ export class ReadingSettingsPopover {
 
   private positionPopover(): void {
     if (!this.popoverEl || !this.anchorBtn) return;
+    const window = this.anchorBtn.win;
     const rect = this.anchorBtn.getBoundingClientRect();
     const popW = this.popoverEl.offsetWidth || 292;
     const popH = this.popoverEl.offsetHeight || 360;
@@ -534,7 +547,7 @@ export class ReadingSettingsPopover {
     this.plugin.applyReadingTheme();
     if (immediateSave) {
       this.clearSaveTimer();
-      void this.plugin.saveSettings();
+      uiAction(() => this.plugin.saveSettings(), "阅读设置保存失败，请重试")();
     } else {
       this.scheduleSave();
     }
@@ -547,7 +560,7 @@ export class ReadingSettingsPopover {
     this.plugin.applyReadingTheme();
     if (immediateSave) {
       this.clearSaveTimer();
-      void this.plugin.saveSettings();
+      uiAction(() => this.plugin.saveSettings(), "阅读设置保存失败，请重试")();
     } else {
       this.scheduleSave();
     }
@@ -601,7 +614,7 @@ export class ReadingSettingsPopover {
       this.saveTimer = null;
       if (this.dirtySave) {
         this.dirtySave = false;
-        void this.plugin.saveSettings();
+        uiAction(() => this.plugin.saveSettings(), "阅读设置保存失败，请重试")();
       }
     }, 220);
   }
@@ -617,7 +630,7 @@ export class ReadingSettingsPopover {
     this.clearSaveTimer();
     if (this.dirtySave) {
       this.dirtySave = false;
-      void this.plugin.saveSettings();
+      uiAction(() => this.plugin.saveSettings(), "阅读设置保存失败，请重试")();
     }
   }
 }

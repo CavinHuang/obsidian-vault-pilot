@@ -1,3 +1,4 @@
+import { uiAction } from "../utils/uiAction";
 import { App, Notice } from "obsidian";
 import { PomodoroRecord } from "../settings/types";
 import { formatTime } from "../utils/dates";
@@ -190,7 +191,7 @@ export class FocusTimer {
     this.emit();
 
     if (rec) {
-      this.onSessionEnd(rec).catch(() => {});
+      uiAction(() => this.onSessionEnd(rec), "专注记录保存失败，请检查知识脉搏")();
     }
   }
 

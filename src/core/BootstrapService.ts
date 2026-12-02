@@ -194,28 +194,56 @@ export class BootstrapService {
   }
 
   async applyRecommendedCoreConfig(): Promise<void> {
+    const dailyConfigPath = normalizePath(`${this.app.vault.configDir}/daily-notes.json`);
+    const corePath = normalizePath(`${this.app.vault.configDir}/core-plugins.json`);
+    const adapter = this.app.vault.adapter;
+    let dailyConfig: object;
+    let nextCoreConfig: string[] | Record<string, boolean>;
+
+    // 先校验核心插件集合再处理日记配置，未知格式不得覆盖或误报全部成功。
+    try {
+      if (!(await adapter.exists(corePath))) {
+        new Notice(`未应用推荐核心配置：缺少 ${corePath}，无法确定当前启用的核心插件`);
+        return;
+      }
+      const coreConfig: unknown = JSON.parse(await adapter.read(corePath));
+      if (Array.isArray(coreConfig) && coreConfig.every((id): id is string => typeof id === "string")) {
+        nextCoreConfig = coreConfig.includes("properties") ? coreConfig : [...coreConfig, "properties"];
+      } else if (coreConfig && typeof coreConfig === "object" && !Array.isArray(coreConfig) &&
+        Object.values(coreConfig).every((enabled) => typeof enabled === "boolean")) {
+        // Obsidian 当前用插件 ID 数组，旧版布尔映射也需保留其原有格式。
+        nextCoreConfig = { ...coreConfig, properties: true };
+      } else {
+        new Notice("未应用推荐核心配置：核心插件配置格式不受支持，原文件未修改");
+        return;
+      }
+
+      // 尚未配置过 Daily Notes 时可创建；已有配置保留模板、日期格式等用户字段。
+      const parsedDaily: unknown = await adapter.exists(dailyConfigPath)
+        ? JSON.parse(await adapter.read(dailyConfigPath))
+        : {};
+      if (!parsedDaily || typeof parsedDaily !== "object" || Array.isArray(parsedDaily)) {
+        new Notice("未应用推荐核心配置：Daily Notes 配置格式不受支持，原文件未修改");
+        return;
+      }
+      dailyConfig = parsedDaily;
+    } catch (error) {
+      // JSON 解析错误可能包含配置原文，仅记录错误类别，避免泄露凭据。
+      console.warn("VaultPilot: recommended core configuration could not be read", error instanceof Error ? error.name : "UnknownError");
+      new Notice("未应用推荐核心配置：配置读取或解析失败，原文件未修改");
+      return;
+    }
+
     const s = this.getSettings();
     await ensureFolderExists(this.app, s.dailyNoteFolder);
-
-    const dailyConfigPath = ".obsidian/daily-notes.json";
     const dailyCfg = {
-      folder: normalizePath(s.dailyNoteFolder),
       format: "YYYY-MM-DD",
       autorun: false,
+      ...dailyConfig,
+      folder: normalizePath(s.dailyNoteFolder),
     };
-    await this.app.vault.adapter.write(dailyConfigPath, JSON.stringify(dailyCfg, null, 2));
-
-    const corePath = ".obsidian/core-plugins.json";
-    if (await this.app.vault.adapter.exists(corePath)) {
-      try {
-        const raw = await this.app.vault.adapter.read(corePath);
-        const json = JSON.parse(raw);
-        json.properties = true;
-        await this.app.vault.adapter.write(corePath, JSON.stringify(json, null, 2));
-      } catch {
-        // ignore parse issues
-      }
-    }
+    await adapter.write(dailyConfigPath, JSON.stringify(dailyCfg, null, 2));
+    await adapter.write(corePath, JSON.stringify(nextCoreConfig, null, 2));
     new Notice("已写入推荐核心配置（Daily Notes 目录 + 开启 Properties），重启 Obsidian 后完全生效");
   }
 }

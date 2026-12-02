@@ -1,3 +1,4 @@
+import { uiAction } from "../utils/uiAction";
 import {
   htmlToMarkdown,
   normalizePath,
@@ -119,6 +120,114 @@ function trimRecord<T>(rec: Record<string, T>, max: number): Record<string, T> {
   return out;
 }
 
+function isCacheRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isFiniteCacheNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function readCacheMap<T>(
+  value: unknown,
+  parse: (entry: unknown) => T | undefined,
+  invalid: () => void,
+): Record<string, T> {
+  if (value === undefined) return {};
+  if (!isCacheRecord(value)) {
+    invalid();
+    return {};
+  }
+  const entries: [string, T][] = [];
+  for (const [key, entry] of Object.entries(value)) {
+    const result = parse(entry);
+    if (result === undefined) invalid();
+    else entries.push([key, result]);
+  }
+  return Object.fromEntries(entries);
+}
+
+function readCacheStrings(value: unknown, invalid: () => void): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) {
+    invalid();
+    return [];
+  }
+  return value.filter((entry: unknown): entry is string => {
+    if (typeof entry === "string") return true;
+    invalid();
+    return false;
+  });
+}
+
+function readCacheItem(value: unknown, invalid: () => void): RssItem | undefined {
+  if (!isCacheRecord(value)) return undefined;
+  const { id, feedUrl, channelName, channelUrl, title, link, summary, contentHtml, imageUrl, author, publishedAt } = value;
+  if (
+    typeof id !== "string" || typeof feedUrl !== "string" || typeof channelName !== "string" ||
+    typeof channelUrl !== "string" || typeof title !== "string" || typeof link !== "string" ||
+    typeof summary !== "string" || typeof contentHtml !== "string" || typeof imageUrl !== "string" ||
+    typeof author !== "string" || !isFiniteCacheNumber(publishedAt) || Math.abs(publishedAt) > 8.64e15
+  ) return undefined;
+  const item: RssItem = {
+    ...value, id, feedUrl, channelName, channelUrl, title, link, summary, contentHtml, imageUrl, author, publishedAt,
+    categories: readCacheStrings(value.categories, invalid),
+  };
+  // 可选元信息损坏只移除该字段，不能连带丢掉有效文章与其已读/收藏身份。
+  for (const key of ["titleZh", "summaryZh", "audioUrl", "domain", "commentsUrl", "remoteEntryId", "remoteOrigin", "vaultFilePath"] as const) {
+    const entry = value[key];
+    if (entry === undefined || typeof entry === "string") item[key] = entry;
+    else { delete item[key]; invalid(); }
+  }
+  for (const key of ["points", "commentsCount"] as const) {
+    const entry = value[key];
+    if (entry === undefined || isFiniteCacheNumber(entry)) item[key] = entry;
+    else { delete item[key]; invalid(); }
+  }
+  for (const key of ["rewriteReady", "isVaultClip"] as const) {
+    const entry = value[key];
+    if (entry === undefined || typeof entry === "boolean") item[key] = entry;
+    else { delete item[key]; invalid(); }
+  }
+  return item;
+}
+
+function readFeedState(value: unknown, invalid: () => void): RssFeedFetchState | undefined {
+  if (!isCacheRecord(value)) return undefined;
+  const readNonnegative = (key: string): number => {
+    const entry = value[key];
+    if (entry === undefined) return 0;
+    if (isFiniteCacheNumber(entry) && entry >= 0 && entry <= 8.64e15) return entry;
+    invalid();
+    return 0;
+  };
+  const state: RssFeedFetchState = {
+    ...value,
+    lastFetchedAt: readNonnegative("lastFetchedAt"),
+    nextRetryAt: readNonnegative("nextRetryAt"),
+    retryCount: readNonnegative("retryCount"),
+  };
+  for (const key of ["etag", "lastModified", "lastError", "channelTitle", "channelUrl"] as const) {
+    const entry = value[key];
+    if (entry === undefined || typeof entry === "string") state[key] = entry;
+    else { delete state[key]; invalid(); }
+  }
+  for (const key of ["nextCursor", "nextPageUrl"] as const) {
+    const entry = value[key];
+    if (entry === undefined || entry === null || typeof entry === "string") state[key] = entry;
+    else { delete state[key]; invalid(); }
+  }
+  if (value.hasMore !== undefined && typeof value.hasMore !== "boolean") {
+    delete state.hasMore;
+    invalid();
+  }
+  if (value.pagedCursor !== undefined && (!isFiniteCacheNumber(value.pagedCursor) || !Number.isInteger(value.pagedCursor) || value.pagedCursor < 1)) {
+    delete state.pagedCursor;
+    invalid();
+  }
+  return state;
+}
+
 export function parseQiaomuSourceUrl(url: string): string | null {
   const m = (url || "").trim().match(/^qiaomu:\/\/source\/([a-zA-Z0-9._-]+)\/?$/i);
   return m ? m[1] : null;
@@ -234,8 +343,8 @@ export class RssService {
   private configSource: "vault-file" | "settings" = "settings";
   private configError: string | undefined;
   private listeners = new Set<() => void>();
-  private saveTimer: ReturnType<typeof setTimeout> | null = null;
-  private saveBodiesTimer: ReturnType<typeof setTimeout> | null = null;
+  private saveTimer: number | null = null;
+  private saveBodiesTimer: number | null = null;
   private refreshingPromise: Promise<void> | null = null;
   private catalogCache: { fetchedAt: number; items: CuratedCatalogSource[] } | null = null;
   private wechatCatalogCache: { fetchedAt: number; items: WechatCatalogAccount[] } | null = null;
@@ -243,10 +352,13 @@ export class RssService {
   private imageBlobInflight = new Map<string, Promise<string | null>>();
   private qiaomuActiveCount = 0;
   private qiaomuWaitQueue: Array<() => void> = [];
-  private autoRefreshTimer: ReturnType<typeof setInterval> | null = null;
+  private autoRefreshTimer: number | null = null;
   private localBodies: Record<string, string> = {};
   private localBodiesLoaded = false;
+  private cacheReadDamaged = false;
+  private bodiesReadDamaged = false;
   private localBodiesLoadPromise: Promise<void> | null = null;
+  private disposed = false;
   private initPromise: Promise<void> | null = null;
   private itemsRevision = 0;
   private snapshotMemo: {
@@ -321,14 +433,17 @@ export class RssService {
         const adapter = this.plugin.app.vault.adapter;
         if (await adapter.exists(path)) {
           const raw = await adapter.read(path);
-          const parsed = JSON.parse(raw) as Record<string, string>;
-          if (parsed && typeof parsed === "object") {
-            this.localBodies = { ...parsed, ...this.localBodies };
-            this.trimLocalBodies();
-          }
+          const parsed: unknown = JSON.parse(raw);
+          const bodies = readCacheMap(parsed, (entry) => typeof entry === "string" ? entry : undefined, () => {
+            this.bodiesReadDamaged = true;
+          });
+          this.localBodies = { ...bodies, ...this.localBodies };
+          this.trimLocalBodies();
+          if (this.bodiesReadDamaged) console.warn("[VaultPilot] Invalid RSS body cache entries skipped; original file unchanged");
         }
       } catch {
-        // ignore unreadable local bodies cache
+        this.bodiesReadDamaged = true;
+        console.warn("[VaultPilot] RSS body cache unreadable; original file unchanged");
       } finally {
         this.localBodiesLoaded = true;
         this.localBodiesLoadPromise = null;
@@ -338,8 +453,9 @@ export class RssService {
   }
 
   private scheduleSaveBodies(): void {
-    if (this.saveBodiesTimer) clearTimeout(this.saveBodiesTimer);
-    this.saveBodiesTimer = setTimeout(() => {
+    if (this.disposed) return;
+    if (this.saveBodiesTimer) window.clearTimeout(this.saveBodiesTimer);
+    this.saveBodiesTimer = window.setTimeout(() => {
       this.saveBodiesTimer = null;
       void this.flushBodiesNow();
     }, 900);
@@ -356,8 +472,10 @@ export class RssService {
       }
       this.trimLocalBodies();
       await adapter.write(path, JSON.stringify(this.localBodies));
+      this.bodiesReadDamaged = false;
     } catch {
-      // ignore disk write issues
+      // 缓存写入失败不能静默丢失阅读状态；仅记录固定文案，不泄露缓存正文。
+      console.error("[VaultPilot] RSS cache write failed");
     }
   }
 
@@ -378,32 +496,36 @@ export class RssService {
   }
 
   async onLayoutReady(): Promise<void> {
+    if (this.disposed) return;
     if (this.initPromise) {
       await this.initPromise;
     }
     await this.reloadGroupsFromVaultFile(false);
+    // 初始化期间插件可能已卸载，不再注册一个失去 owner 的刷新计时器。
+    if (this.disposed) return;
     if (this.autoRefreshTimer) {
-      clearInterval(this.autoRefreshTimer);
+      window.clearInterval(this.autoRefreshTimer);
     }
-    this.autoRefreshTimer = setInterval(() => {
+    this.autoRefreshTimer = window.setInterval(() => {
       if (!this.refreshingPromise && this.refreshingUrls.size === 0) {
-        void this.refreshOutdated(false);
+        uiAction(() => this.refreshOutdated(false), "RSS 自动刷新失败，请手动刷新")();
       }
     }, 20 * 60 * 1000);
   }
 
   dispose(): void {
+    this.disposed = true;
     if (this.autoRefreshTimer) {
-      clearInterval(this.autoRefreshTimer);
+      window.clearInterval(this.autoRefreshTimer);
       this.autoRefreshTimer = null;
     }
     if (this.saveTimer) {
-      clearTimeout(this.saveTimer);
+      window.clearTimeout(this.saveTimer);
       this.saveTimer = null;
       void this.flushCacheNow();
     }
     if (this.saveBodiesTimer) {
-      clearTimeout(this.saveBodiesTimer);
+      window.clearTimeout(this.saveBodiesTimer);
       this.saveBodiesTimer = null;
       void this.flushBodiesNow();
     }
@@ -452,70 +574,78 @@ export class RssService {
       const adapter = this.plugin.app.vault.adapter;
       if (!(await adapter.exists(path))) return;
       const raw = await adapter.read(path);
-      const parsed = JSON.parse(raw) as Partial<RssCacheData>;
-      if (parsed && typeof parsed === "object") {
-        const rawVersion = typeof parsed.version === "number" ? parsed.version : 1;
-        const shouldInvalidateRemoteBodies = rawVersion < 2;
-        const shouldExtractLocalBodies = rawVersion < 3;
-        const rawItemsByFeed =
-          parsed.itemsByFeed && typeof parsed.itemsByFeed === "object" ? parsed.itemsByFeed : {};
-
-        if (shouldExtractLocalBodies) {
-          for (const [feedUrl, items] of Object.entries(rawItemsByFeed)) {
-            if (!Array.isArray(items)) continue;
-            rawItemsByFeed[feedUrl] = items.map((it) => {
-              if (it && typeof it.contentHtml === "string" && it.contentHtml.trim()) {
-                this.localBodies[it.id] = compactHtmlForStorage(it.contentHtml);
-                return { ...it, contentHtml: "" };
-              }
-              return it;
-            });
-          }
-          this.trimLocalBodies();
-          this.localBodiesLoaded = true;
+      const parsed: unknown = JSON.parse(raw);
+      const invalid = () => { this.cacheReadDamaged = true; };
+      if (!isCacheRecord(parsed)) {
+        invalid();
+        console.warn("[VaultPilot] RSS cache has invalid shape; original file unchanged");
+        return;
+      }
+      // 未声明版本沿用 v1；未知版本不猜测旧迁移，以免清除仍有价值的正文。
+      const knownVersion = parsed.version === undefined || parsed.version === 1 || parsed.version === 2 || parsed.version === 3;
+      if (!knownVersion) invalid();
+      const rawVersion = parsed.version === undefined ? 1 : knownVersion && typeof parsed.version === "number" ? parsed.version : 3;
+      const shouldInvalidateRemoteBodies = rawVersion < 2;
+      const shouldExtractLocalBodies = rawVersion < 3;
+      const itemsByFeed = readCacheMap(parsed.itemsByFeed, (entries) => {
+        if (!Array.isArray(entries)) return undefined;
+        const items: RssItem[] = [];
+        for (const entry of entries) {
+          const item = readCacheItem(entry, invalid);
+          if (item) items.push(item);
+          else invalid();
         }
-
-        this.cache = {
-          version: 3,
-          feedStates: parsed.feedStates && typeof parsed.feedStates === "object" ? parsed.feedStates : {},
-          itemsByFeed: rawItemsByFeed,
-          readIds: Array.isArray(parsed.readIds) ? parsed.readIds.slice(-MAX_READ_HISTORY) : [],
-          starredIds: Array.isArray(parsed.starredIds) ? parsed.starredIds : [],
-          remoteBodies:
-            !shouldInvalidateRemoteBodies &&
-            parsed.remoteBodies &&
-            typeof parsed.remoteBodies === "object"
-              ? parsed.remoteBodies
-              : {},
-          remoteRewrites:
-            parsed.remoteRewrites && typeof parsed.remoteRewrites === "object"
-              ? parsed.remoteRewrites
-              : {},
-          aiSummaries:
-            parsed.aiSummaries && typeof parsed.aiSummaries === "object" ? parsed.aiSummaries : {},
-          aiTranslations:
-            parsed.aiTranslations && typeof parsed.aiTranslations === "object"
-              ? parsed.aiTranslations
-              : {},
-        };
-        this.readSet = new Set(this.cache.readIds);
-        this.starredSet = new Set(this.cache.starredIds);
-        this.markItemsDirty();
-        if (shouldInvalidateRemoteBodies || shouldExtractLocalBodies) {
-          this.scheduleSaveCache();
+        return items;
+      }, invalid);
+      const remoteBodies = readCacheMap(parsed.remoteBodies, (entry) => typeof entry === "string" ? entry : undefined, invalid);
+      this.cache = {
+        ...parsed,
+        version: 3,
+        feedStates: readCacheMap(parsed.feedStates, (entry) => readFeedState(entry, invalid), invalid),
+        itemsByFeed,
+        readIds: readCacheStrings(parsed.readIds, invalid).slice(-MAX_READ_HISTORY),
+        starredIds: readCacheStrings(parsed.starredIds, invalid),
+        remoteBodies: shouldInvalidateRemoteBodies ? {} : remoteBodies,
+        remoteRewrites: readCacheMap(parsed.remoteRewrites, (entry) => {
+          if (!isCacheRecord(entry) || typeof entry.body !== "string") return undefined;
+          if (entry.title !== undefined && typeof entry.title !== "string") invalid();
+          return { ...entry, body: entry.body, title: typeof entry.title === "string" ? entry.title : undefined };
+        }, invalid),
+        aiSummaries: readCacheMap(parsed.aiSummaries, (entry) => typeof entry === "string" ? entry : undefined, invalid),
+        aiTranslations: readCacheMap(parsed.aiTranslations, (entry) => typeof entry === "string" ? entry : undefined, invalid),
+      };
+      if (shouldExtractLocalBodies) {
+        // 旧缓存与独立正文库可能同时存在；逐项合并，不能因迁移覆盖另一边的有效正文。
+        await this.ensureBodiesStoreLoaded();
+        const safeToPersistMigration = !this.cacheReadDamaged && !this.bodiesReadDamaged;
+        for (const [feedUrl, items] of Object.entries(itemsByFeed)) {
+          itemsByFeed[feedUrl] = items.map((item) => {
+            if (!item.contentHtml.trim()) return item;
+            this.localBodies[item.id] = compactHtmlForStorage(item.contentHtml);
+            // 损坏源只做内存恢复；保留内联备份，避免之后单独保存已读状态丢失正文。
+            return safeToPersistMigration ? { ...item, contentHtml: "" } : item;
+          });
         }
-        if (shouldExtractLocalBodies) {
-          this.scheduleSaveBodies();
-        }
+        this.trimLocalBodies();
+      }
+      this.readSet = new Set(this.cache.readIds);
+      this.starredSet = new Set(this.cache.starredIds);
+      this.markItemsDirty();
+      if (this.cacheReadDamaged) console.warn("[VaultPilot] Invalid RSS cache entries skipped; original file unchanged");
+      if (!this.cacheReadDamaged && !this.bodiesReadDamaged) {
+        if (shouldInvalidateRemoteBodies || shouldExtractLocalBodies) this.scheduleSaveCache();
+        if (shouldExtractLocalBodies) this.scheduleSaveBodies();
       }
     } catch {
-      // start clean if cache file is unreadable
+      this.cacheReadDamaged = true;
+      console.warn("[VaultPilot] RSS cache unreadable; original file unchanged");
     }
   }
 
   private scheduleSaveCache(): void {
-    if (this.saveTimer) clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => {
+    if (this.disposed) return;
+    if (this.saveTimer) window.clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => {
       this.saveTimer = null;
       void this.flushCacheNow();
     }, 600);
@@ -536,12 +666,14 @@ export class RssService {
       this.cache.aiSummaries = trimRecord(this.cache.aiSummaries, MAX_AI_SUMMARIES);
       this.cache.aiTranslations = trimRecord(this.cache.aiTranslations, MAX_AI_TRANSLATIONS);
       await adapter.write(path, JSON.stringify(this.cache));
+      this.cacheReadDamaged = false;
     } catch {
-      // ignore disk write issues
+      // 缓存写入失败不能静默丢失阅读状态；仅记录固定文案，不泄露缓存正文。
+      console.error("[VaultPilot] RSS cache write failed");
     }
   }
 
-  private pruneOrphanedFeedCache(groups: RssGroupConfig[]): void {
+  private pruneOrphanedFeedCache(groups: RssGroupConfig[], persist = true): void {
     const activeUrls = new Set<string>();
     for (const g of groups) {
       for (const f of g.feeds) {
@@ -565,7 +697,7 @@ export class RssService {
     }
     if (pruned) {
       this.markItemsDirty();
-      this.scheduleSaveCache();
+      if (persist) this.scheduleSaveCache();
     }
   }
 
@@ -788,7 +920,7 @@ export class RssService {
       this.activeGroups = normalizedGroups;
       this.configSource = "vault-file";
       this.configError = undefined;
-      this.pruneOrphanedFeedCache(normalizedGroups);
+      this.pruneOrphanedFeedCache(normalizedGroups, !this.cacheReadDamaged && !this.bodiesReadDamaged);
       this.markItemsDirty();
       const prevSerialized = JSON.stringify(this.plugin.settings.rss.groups);
       const nextSerialized = JSON.stringify(normalizedGroups);
@@ -1029,10 +1161,10 @@ export class RssService {
     headers: Record<string, string>,
     timeoutMs: number
   ) {
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    let timer: number | null = null;
     try {
       const timeoutPromise = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`请求超时 (${Math.round(timeoutMs / 1000)}s)`)), timeoutMs);
+        timer = window.setTimeout(() => reject(new Error(`请求超时 (${Math.round(timeoutMs / 1000)}s)`)), timeoutMs);
       });
       return await Promise.race([
         requestUrl({
@@ -1044,7 +1176,7 @@ export class RssService {
         timeoutPromise,
       ]);
     } finally {
-      if (timer) clearTimeout(timer);
+      if (timer) window.clearTimeout(timer);
     }
   }
 
@@ -1168,12 +1300,12 @@ export class RssService {
     try {
       resp = await fetchOnce();
     } catch {
-      await new Promise((r) => setTimeout(r, 400));
+      await new Promise((r) => window.setTimeout(r, 400));
       resp = await fetchOnce();
     }
 
     if (resp.status >= 500) {
-      await new Promise((r) => setTimeout(r, 400));
+      await new Promise((r) => window.setTimeout(r, 400));
       resp = await fetchOnce();
     }
 

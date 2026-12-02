@@ -1,3 +1,4 @@
+import { setTimeout as setProcessTimeout, clearTimeout as clearProcessTimeout } from "node:timers";
 import { App, requestUrl } from "obsidian";
 import { spawn } from "child_process";
 import * as fs from "fs";
@@ -181,11 +182,12 @@ function runQuickProcess(
     const finish = (ok: boolean) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      clearProcessTimeout(timer);
       resolve({ ok, stdout: stripAnsi(stdout) });
     };
 
-    const timer = setTimeout(() => {
+    // 子进程探测跟随 Node 进程，不能绑定可能关闭的弹出窗口。
+    const timer = setProcessTimeout(() => {
       try {
         child?.kill();
       } catch {
@@ -534,10 +536,16 @@ export class AgentDetector {
       })
       .catch(() => ({ available: false, models: [] as string[] }));
 
+    let timer: number | undefined;
     const timeoutPromise = new Promise<{ available: boolean; models: string[] }>((resolve) => {
-      setTimeout(() => resolve({ available: false, models: [] }), 2500);
+      timer = window.setTimeout(() => resolve({ available: false, models: [] }), 2500);
     });
 
-    return Promise.race([reqPromise, timeoutPromise]);
+    try {
+      return await Promise.race([reqPromise, timeoutPromise]);
+    } finally {
+      // 网络先完成时也要取消探测截止计时器。
+      window.clearTimeout(timer);
+    }
   }
 }

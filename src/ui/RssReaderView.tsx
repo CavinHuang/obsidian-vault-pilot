@@ -1,5 +1,5 @@
 import { ItemView, Notice, WorkspaceLeaf } from "obsidian";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot, Root } from "react-dom/client";
 import type VaultPilotPlugin from "../main";
 import { extractDomain, getRssItemDedupKey, RssItem } from "../core/RssParser";
@@ -71,18 +71,30 @@ const RssReaderApp: React.FC<RssReaderAppProps> = ({ plugin, refreshSignal }) =>
   const [clipLoadingMore, setClipLoadingMore] = useState<boolean>(false);
   const preferZhTitle = plugin.settings.rss.preferZhTitle !== false;
 
-  const refreshClips = async (limitOverride?: number) => {
-    const targetLimit = limitOverride ?? clipLimit;
+  const clipLimitRef = useRef(clipLimit);
+  const clipRequestRef = useRef(0);
+  const mountedRef = useRef(false);
+  useEffect(() => { clipLimitRef.current = clipLimit; }, [clipLimit]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  const refreshClips = useCallback(async (limitOverride?: number) => {
+    const request = ++clipRequestRef.current;
+    const targetLimit = limitOverride ?? clipLimitRef.current;
     try {
       const state = await plugin.rssService.getVaultClipState(targetLimit);
+      // 翻页、外部刷新和剪藏更新可交错，过期扫描不得回写。
+      if (!mountedRef.current || request !== clipRequestRef.current) return;
       setClipItems(state.items);
       setClipReadSet(state.readIds);
       setClipHasMore(state.hasMore);
       setClipTotalCount(state.totalCount);
     } catch {
-      // ignore vault clip scan errors
+      if (mountedRef.current && request === clipRequestRef.current) new Notice("加载剪藏失败，请重试");
     }
-  };
+  }, [plugin.rssService]);
 
   const handleLoadMoreClips = async () => {
     if (clipLoadingMore || !clipHasMore) return;
@@ -92,7 +104,7 @@ const RssReaderApp: React.FC<RssReaderAppProps> = ({ plugin, refreshSignal }) =>
     try {
       await refreshClips(nextLimit);
     } finally {
-      setClipLoadingMore(false);
+      if (mountedRef.current) setClipLoadingMore(false);
     }
   };
 
@@ -101,10 +113,12 @@ const RssReaderApp: React.FC<RssReaderAppProps> = ({ plugin, refreshSignal }) =>
     const unsub = plugin.rssService.subscribe(() => {
       setSnap(plugin.rssService.getSnapshot());
     });
-    void plugin.rssService.refreshOutdated(false);
+    void plugin.rssService.refreshOutdated(false).catch(() => {
+      if (mountedRef.current) new Notice("刷新订阅失败，请重试");
+    });
     void refreshClips();
     return unsub;
-  }, [plugin.rssService]);
+  }, [plugin.rssService, refreshClips]);
 
   useEffect(() => {
     if (refreshSignal > 0) {
@@ -116,7 +130,7 @@ const RssReaderApp: React.FC<RssReaderAppProps> = ({ plugin, refreshSignal }) =>
     if (activePage === "clips") {
       void refreshClips();
     }
-  }, [activePage]);
+  }, [activePage, refreshClips]);
 
   const wechatFeeds = useMemo(() => {
     const seen = new Set<string>();
@@ -158,7 +172,7 @@ const RssReaderApp: React.FC<RssReaderAppProps> = ({ plugin, refreshSignal }) =>
     return merged;
   }, [snap.readSet, clipReadSet]);
 
-  const matchesItemFilters = (
+  const matchesItemFilters = useCallback((
     item: RssItem,
     q: string,
     ignoreFeedFilter = false
@@ -171,7 +185,7 @@ const RssReaderApp: React.FC<RssReaderAppProps> = ({ plugin, refreshSignal }) =>
       if (!hay.includes(q)) return false;
     }
     return true;
-  };
+  }, [unreadOnly, combinedReadSet, selectedFeedUrl, selectedDate]);
 
   const switchPage = (nextPage: string, preserveFeedUrl = false) => {
     setActivePage(nextPage);
@@ -222,7 +236,7 @@ const RssReaderApp: React.FC<RssReaderAppProps> = ({ plugin, refreshSignal }) =>
       }
     }
     return out;
-  }, [snap, unreadOnly, selectedFeedUrl, selectedDate, normalizedQuery, combinedReadSet]);
+  }, [snap, selectedFeedUrl, selectedDate, normalizedQuery, matchesItemFilters]);
 
   const wechatAllItems = useMemo(() => {
     const seen = new Set<string>();
@@ -271,7 +285,7 @@ const RssReaderApp: React.FC<RssReaderAppProps> = ({ plugin, refreshSignal }) =>
         ? snap.itemsByFeed[selectedFeedUrl] || []
         : wechatAllItems;
     return base.filter((it) => matchesItemFilters(it, normalizedQuery, true));
-  }, [wechatAllItems, snap.itemsByFeed, selectedFeedUrl, unreadOnly, selectedDate, normalizedQuery, combinedReadSet]);
+  }, [wechatAllItems, snap.itemsByFeed, selectedFeedUrl, normalizedQuery, matchesItemFilters]);
 
   const activeWechatUrls = useMemo(() => {
     if (selectedFeedUrl && isWechatFeedUrl(selectedFeedUrl)) return [selectedFeedUrl];
@@ -329,10 +343,8 @@ const RssReaderApp: React.FC<RssReaderAppProps> = ({ plugin, refreshSignal }) =>
     selectedFeedUrl,
     snap.itemsByFeed,
     snap.itemsByGroupAll,
-    unreadOnly,
-    selectedDate,
     normalizedQuery,
-    combinedReadSet,
+    matchesItemFilters,
   ]);
 
   const activeGroupRemoteUrls = useMemo(() => {
@@ -422,17 +434,14 @@ const RssReaderApp: React.FC<RssReaderAppProps> = ({ plugin, refreshSignal }) =>
   }, [
     activePage,
     clipItems,
-    snap.allItems,
+    allFeedItemsById,
     snap.starredSet,
     filteredWechatItems,
     filteredFocusedGroupItems,
     filteredByGroupHome,
     columnGroups,
-    unreadOnly,
-    selectedFeedUrl,
-    selectedDate,
     normalizedQuery,
-    combinedReadSet,
+    matchesItemFilters,
   ]);
 
   const selectedItem = useMemo(() => {
@@ -514,82 +523,80 @@ const RssReaderApp: React.FC<RssReaderAppProps> = ({ plugin, refreshSignal }) =>
     }
   };
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const rootEl = containerRef.current;
-      if (!rootEl) return;
-      if (document.querySelector(".modal-container")) return;
-      const leafEl = rootEl.closest(".workspace-leaf");
-      if (leafEl && !leafEl.classList.contains("mod-active")) return;
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable)
-      ) {
-        if (e.key === "Escape" && searchOpen && !searchQuery) {
-          setSearchOpen(false);
-        }
+  const onKeyDown = (e: KeyboardEvent) => {
+    const rootEl = containerRef.current;
+    if (!rootEl) return;
+    if (rootEl.ownerDocument.querySelector(".modal-container")) return;
+    const leafEl = rootEl.closest(".workspace-leaf");
+    if (leafEl && !leafEl.classList.contains("mod-active")) return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable)
+    ) {
+      if (e.key === "Escape" && searchOpen && !searchQuery) {
+        setSearchOpen(false);
+      }
+      return;
+    }
+
+    if (e.key === "Escape") {
+      if (themeMenuOpen) {
+        setThemeMenuOpen(false);
         return;
       }
-
-      if (e.key === "Escape") {
-        if (themeMenuOpen) {
-          setThemeMenuOpen(false);
-          return;
-        }
-        if (selectedItemId) {
-          e.preventDefault();
-          setSelectedItemId(null);
-          return;
-        }
+      if (selectedItemId) {
+        e.preventDefault();
+        setSelectedItemId(null);
+        return;
       }
-      if (e.key === "j") {
+    }
+    if (e.key === "j") {
+      e.preventDefault();
+      navigateItem(1);
+    } else if (e.key === "k") {
+      e.preventDefault();
+      navigateItem(-1);
+    } else if ((e.key === "o" || e.key === "Enter") && activeItemId && !selectedItemId) {
+      const hit = flatVisibleItems.find((it) => it.id === activeItemId);
+      if (hit) {
         e.preventDefault();
-        navigateItem(1);
-      } else if (e.key === "k") {
-        e.preventDefault();
-        navigateItem(-1);
-      } else if ((e.key === "o" || e.key === "Enter") && activeItemId && !selectedItemId) {
-        const hit = flatVisibleItems.find((it) => it.id === activeItemId);
-        if (hit) {
-          e.preventDefault();
-          openArticle(hit);
-        }
-      } else if (e.key === "m") {
-        const targetItem =
-          selectedItem || flatVisibleItems.find((it) => it.id === activeItemId);
-        if (targetItem) {
-          e.preventDefault();
-          toggleRead(targetItem);
-        }
-      } else if (e.key === "s") {
-        const targetItem =
-          selectedItem || flatVisibleItems.find((it) => it.id === activeItemId);
-        if (targetItem) {
-          e.preventDefault();
-          toggleStar(targetItem);
-        }
-      } else if (e.key === "r" && !e.metaKey && !e.ctrlKey) {
-        e.preventDefault();
-        void plugin.rssService.refreshOutdated(true);
+        openArticle(hit);
       }
-    };
+    } else if (e.key === "m") {
+      const targetItem =
+        selectedItem || flatVisibleItems.find((it) => it.id === activeItemId);
+      if (targetItem) {
+        e.preventDefault();
+        toggleRead(targetItem);
+      }
+    } else if (e.key === "s") {
+      const targetItem =
+        selectedItem || flatVisibleItems.find((it) => it.id === activeItemId);
+      if (targetItem) {
+        e.preventDefault();
+        toggleStar(targetItem);
+      }
+    } else if (e.key === "r" && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      void plugin.rssService.refreshOutdated(true).catch(() => {
+        if (mountedRef.current) new Notice("刷新订阅失败，请重试");
+      });
+    }
+  };
 
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    selectedItemId,
-    activeItemId,
-    flatVisibleItems,
-    selectedItem,
-    snap.readSet,
-    themeMenuOpen,
-    searchOpen,
-    searchQuery,
-  ]);
+  const keyHandlerRef = useRef(onKeyDown);
+  // 先提交最新选择和过滤条件，再由稳定监听器读取，避免重新注册和旧闭包。
+  useEffect(() => { keyHandlerRef.current = onKeyDown; });
+  useEffect(() => {
+    const viewWindow = containerRef.current?.ownerDocument.defaultView ?? window;
+    const listener = (event: KeyboardEvent) => keyHandlerRef.current(event);
+    viewWindow.addEventListener("keydown", listener);
+    return () => viewWindow.removeEventListener("keydown", listener);
+  }, []);
 
   const selectedFeedName = useMemo(() => {
     if (!selectedFeedUrl) return "";

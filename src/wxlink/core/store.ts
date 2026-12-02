@@ -23,6 +23,22 @@ export interface BotState {
  */
 const DEDUP_KEEP = 2000;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isTimestamp(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+function isOutboxEntry(value: unknown): value is { recipient: string; hash: string } {
+  return isRecord(value) && typeof value.recipient === 'string' && typeof value.hash === 'string';
+}
+
+function isTypingTicket(value: unknown): value is { ticket: string; at: number } {
+  return isRecord(value) && typeof value.ticket === 'string' && isTimestamp(value.at);
+}
+
 export class StateStore {
   private state: BotState;
   /** index over state.dedup so lookups are O(1) instead of scanning the ring per message */
@@ -72,17 +88,63 @@ export class StateStore {
       try {
         if (await this.app.vault.adapter.exists(path)) {
           const raw = await this.app.vault.adapter.read(path);
-          this.state = { ...this.emptyState(), ...(JSON.parse(raw) as Partial<BotState>) };
-          // drop fields that older versions persisted but nothing reads anymore
-          const legacy = this.state as unknown as Record<string, unknown>;
-          const hadLegacy = 'quotaTimes' in legacy || 'lastPollAt' in legacy;
-          delete legacy.quotaTimes;
-          delete legacy.lastPollAt;
+          const parsed: unknown = JSON.parse(raw);
+          let damaged = !isRecord(parsed);
+          const record = isRecord(parsed) ? parsed : {};
+          const readString = (key: string): string => {
+            const value = record[key];
+            if (value === undefined) return '';
+            if (typeof value === 'string') return value;
+            damaged = true;
+            return '';
+          };
+          const readMap = <T>(key: string, valid: (entry: unknown) => entry is T): Record<string, T> => {
+            const value = record[key];
+            if (value === undefined) return {};
+            if (!isRecord(value)) {
+              damaged = true;
+              return {};
+            }
+            return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, T] => {
+              if (valid(entry[1])) return true;
+              damaged = true;
+              return false;
+            }));
+          };
+          const history = record.dedup;
+          const dedup = Array.isArray(history)
+            ? history.filter((entry: unknown): entry is string => typeof entry === 'string').slice(-DEDUP_KEEP)
+            : [];
+          if (history !== undefined && (!Array.isArray(history) || dedup.length !== history.length)) {
+            damaged = true;
+          }
+          const pausedUntil = record.pausedUntil;
+          if (pausedUntil !== undefined && !isTimestamp(pausedUntil)) damaged = true;
+
+          // 单个历史/缓存字段损坏不能污染类型，也不能抹掉仍有效的登录凭据。
+          const hadLegacy = 'quotaTimes' in record || 'lastPollAt' in record;
+          delete record.quotaTimes;
+          delete record.lastPollAt;
+          this.state = {
+            ...record, // 保留新版本未知字段，避免旧版本一次业务写入丢失它们。
+            token: readString('token'),
+            botId: readString('botId'),
+            baseUrl: readString('baseUrl'),
+            scannedUser: readString('scannedUser'),
+            cursor: readString('cursor'),
+            contextTokens: readMap('contextTokens', (entry): entry is string => typeof entry === 'string'),
+            outboxSent: readMap('outboxSent', isOutboxEntry),
+            pausedUntil: isTimestamp(pausedUntil) ? pausedUntil : 0,
+            dedup,
+            typingTickets: readMap('typingTickets', isTypingTicket),
+            lastError: readString('lastError'),
+          };
+          if (damaged) console.warn('wxlink: invalid saved state fields were skipped; original file was not changed');
           this.dedupSet = new Set(this.state.dedup);
           const json = JSON.stringify(this.state);
           // remember the clean serialization so an unchanged first saveNow() is a no-op
           this.lastSavedJson = json;
-          if (hadLegacy) {
+          if (hadLegacy && !damaged) {
             // one-time cleanup write so the dropped fields don't linger on disk forever
             try {
               await this.app.vault.adapter.write(this.file, json);
@@ -92,9 +154,10 @@ export class StateStore {
           }
           return; // a legacy state.json is read as-is; the next save writes it to the new location
         }
-      } catch (e) {
-        /* corrupted state: fall back to an empty one, but say so */
-        console.warn(`wxlink: failed to read state from ${path}:`, e);
+      } catch {
+        // JSON 解析异常可能携带原始凭据；只记录固定文案，且空闲保存不能覆盖损坏文件。
+        this.lastSavedJson = JSON.stringify(this.state);
+        console.warn('wxlink: saved state could not be read; original file was not changed');
       }
     }
   }
@@ -134,7 +197,7 @@ export class StateStore {
       const msg = String((e as Error)?.message ?? e);
       if (msg !== this.saveError) {
         this.saveError = msg;
-        console.error(`wxlink: cannot persist state to ${this.file}: ${msg}`);
+        console.error('wxlink: cannot persist state; login and message history changes may not survive restart');
       }
     }
   }

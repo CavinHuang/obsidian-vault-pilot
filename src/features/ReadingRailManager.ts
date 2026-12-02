@@ -1,3 +1,4 @@
+import { uiAction } from "../utils/uiAction";
 import { App, MarkdownView, TFile } from "obsidian";
 import { VaultPilotSettings } from "../settings/types";
 
@@ -234,6 +235,8 @@ export class ReadingRailManager {
   private scrollFadeTimer: number | null = null;
   private redrawTimer: number | null = null;
 
+  private ownerWindow: Window = window;
+
   constructor(
     private app: App,
     private getSettings: () => VaultPilotSettings
@@ -253,7 +256,10 @@ export class ReadingRailManager {
     const container = view.contentEl;
     if (!container) return;
 
-    if (getComputedStyle(container).position === "static") {
+    // detach 先用旧窗口清理资源，再把新 leaf 的窗口设为唯一动画/计时器 owner。
+    this.ownerWindow = container.win;
+    const document = container.ownerDocument;
+    if (this.ownerWindow.getComputedStyle(container).position === "static") {
       container.classList.add("vp-reading-rail-container");
     }
 
@@ -338,7 +344,7 @@ export class ReadingRailManager {
       if (typeof ResizeObserver !== "undefined") {
         this.resizeObserver = new ResizeObserver(() => {
           if (this.resizeRafId !== null) return;
-          this.resizeRafId = window.requestAnimationFrame(() => {
+          this.resizeRafId = this.ownerWindow.requestAnimationFrame(() => {
             this.resizeRafId = null;
             syncPaneMetrics();
           });
@@ -346,7 +352,7 @@ export class ReadingRailManager {
         this.resizeObserver.observe(container);
       }
 
-      void this.loadAndPaintDocument();
+      uiAction(() => this.loadAndPaintDocument(), "阅读导图刷新失败，请重新打开笔记")();
     }
 
     const scroller = this.resolveActiveScroller(container, view);
@@ -354,7 +360,7 @@ export class ReadingRailManager {
       let initialized = false;
       const onScroll = () => {
         if (this.scrollRafId !== null) return;
-        this.scrollRafId = window.requestAnimationFrame(() => {
+        this.scrollRafId = this.ownerWindow.requestAnimationFrame(() => {
           this.scrollRafId = null;
           this.updatePositions(initialized);
           initialized = true;
@@ -373,11 +379,11 @@ export class ReadingRailManager {
   scheduleRedraw(): void {
     if (!this.railEl || !this.activeView || !this.activeFile || this.isDragging) return;
     if (this.redrawTimer !== null) {
-      window.clearTimeout(this.redrawTimer);
+      this.ownerWindow.clearTimeout(this.redrawTimer);
     }
-    this.redrawTimer = window.setTimeout(() => {
+    this.redrawTimer = this.ownerWindow.setTimeout(() => {
       this.redrawTimer = null;
-      void this.loadAndPaintDocument();
+      uiAction(() => this.loadAndPaintDocument(), "阅读导图刷新失败，请重新打开笔记")();
     }, 480);
   }
 
@@ -385,19 +391,19 @@ export class ReadingRailManager {
   detach(): void {
     this.renderToken++;
     if (this.scrollRafId !== null) {
-      window.cancelAnimationFrame(this.scrollRafId);
+      this.ownerWindow.cancelAnimationFrame(this.scrollRafId);
       this.scrollRafId = null;
     }
     if (this.resizeRafId !== null) {
-      window.cancelAnimationFrame(this.resizeRafId);
+      this.ownerWindow.cancelAnimationFrame(this.resizeRafId);
       this.resizeRafId = null;
     }
     if (this.scrollFadeTimer !== null) {
-      window.clearTimeout(this.scrollFadeTimer);
+      this.ownerWindow.clearTimeout(this.scrollFadeTimer);
       this.scrollFadeTimer = null;
     }
     if (this.redrawTimer !== null) {
-      window.clearTimeout(this.redrawTimer);
+      this.ownerWindow.clearTimeout(this.redrawTimer);
       this.redrawTimer = null;
     }
     if (this.resizeObserver) {
@@ -463,7 +469,7 @@ export class ReadingRailManager {
     const cssH = rail.clientHeight || 320;
     if (cssW <= 0 || cssH <= 0) return;
 
-    const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+    const dpr = Math.min(2, Math.max(1, this.ownerWindow.devicePixelRatio || 1));
     canvas.width = Math.round(cssW * dpr);
     canvas.height = Math.round(cssH * dpr);
 
@@ -472,7 +478,7 @@ export class ReadingRailManager {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssW, cssH);
 
-    const styles = getComputedStyle(rail);
+    const styles = this.ownerWindow.getComputedStyle(rail);
     const accent = styles.getPropertyValue("--vp-accent").trim() || "#5264d8";
     const textNormal = styles.getPropertyValue("--text-normal").trim() || "#e2e8f0";
     const textMuted = styles.getPropertyValue("--text-muted").trim() || "#94a3b8";
@@ -611,7 +617,7 @@ export class ReadingRailManager {
       }
     };
 
-    const textMuted = getComputedStyle(this.railEl!).getPropertyValue("--text-muted").trim() || "#94a3b8";
+    const textMuted = this.ownerWindow.getComputedStyle(this.railEl!).getPropertyValue("--text-muted").trim() || "#94a3b8";
     drawBlock("frontmatter", textMuted, 0.08);
     drawBlock("code", textMuted, 0.09);
   }
@@ -794,9 +800,9 @@ export class ReadingRailManager {
       this.railEl.classList.add("is-scrolling");
       this.progressPillEl.classList.add("is-visible");
       if (this.scrollFadeTimer !== null) {
-        window.clearTimeout(this.scrollFadeTimer);
+        this.ownerWindow.clearTimeout(this.scrollFadeTimer);
       }
-      this.scrollFadeTimer = window.setTimeout(() => {
+      this.scrollFadeTimer = this.ownerWindow.setTimeout(() => {
         this.railEl?.classList.remove("is-scrolling");
         if (!this.isHovering && !this.isDragging) {
           this.progressPillEl?.classList.remove("is-visible");

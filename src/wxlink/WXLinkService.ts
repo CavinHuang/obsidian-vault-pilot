@@ -1,3 +1,4 @@
+import { uiAction } from "../utils/uiAction";
 import { App, normalizePath, Notice, TFile } from "obsidian";
 import type VaultPilotPlugin from "../main";
 import type { WXLinkSettings } from "../settings/types";
@@ -144,7 +145,7 @@ export class WXLinkService {
 
   applyLanguage(lang: UiLanguage): void {
     applyWxlinkLanguage(lang);
-    void ensureAgentGuide(this.app, this.settings, resolvedLanguage());
+    uiAction(() => ensureAgentGuide(this.app, this.settings, resolvedLanguage()), "微信通道指引更新失败，请重试")();
     this.notifyChange();
   }
 
@@ -167,7 +168,7 @@ export class WXLinkService {
   }
 
   refreshAgentGuide(): void {
-    void ensureAgentGuide(this.app, this.settings, resolvedLanguage());
+    uiAction(() => ensureAgentGuide(this.app, this.settings, resolvedLanguage()), "微信通道指引更新失败，请重试")();
   }
 
   private notifyChange(): void {
@@ -435,113 +436,124 @@ export class WXLinkService {
     let backoff = 1000;
     let resetStreak = 0;
     let typingFor = "";
-    while (this.polling && !this.stopRequested && generation === this.pollGeneration) {
-      const store = this.store;
-      if (!store) break;
-      const st = store.get();
+    try {
+      while (this.polling && !this.stopRequested && generation === this.pollGeneration) {
+        const store = this.store;
+        if (!store) break;
+        const st = store.get();
 
-      if (st.pausedUntil > Date.now()) {
-        this.setConn("expired");
-        await sleep(5000);
-        continue;
-      }
+        if (st.pausedUntil > Date.now()) {
+          this.setConn("expired");
+          await sleep(5000);
+          continue;
+        }
 
-      const result: PollResult = await this.client.poll(st.cursor);
-      if (generation !== this.pollGeneration || this.stopRequested) break;
-
-      if (result.sessionExpired) {
-        store.update((s) => {
-          if (s.pausedUntil <= Date.now()) {
-            s.pausedUntil = Date.now() + 3600_000;
-            s.lastError = t("error.sessionExpired");
-          }
-        });
-        this.setConn("expired");
-        new Notice(t("notice.sessionExpired"));
-        await sleep(30_000);
-        continue;
-      }
-
-      if (result.resetCursor) {
-        resetStreak++;
-        store.update((s) => {
-          s.cursor = "";
-          s.lastError = "";
-        });
-        this.setConn("connecting");
-        await sleep(Math.min(2000 * 2 ** (resetStreak - 1), 30_000));
-        continue;
-      }
-
-      if (result.error) {
-        store.update((s) => {
-          s.lastError = result.error ?? "";
-        });
-        this.setConn("error");
-        await sleep(backoff);
-        backoff = Math.min(backoff * 2, 30_000);
-        continue;
-      }
-
-      backoff = 1000;
-      resetStreak = 0;
-      this.setConn("connected");
-      store.update((s) => {
-        if (s.lastError !== "") s.lastError = "";
-      });
-
-      if (result.cursor && result.cursor !== st.cursor) {
-        store.update((s) => {
-          s.cursor = result.cursor ?? "";
-        });
-      }
-
-      const receipts: ReceiptReplyInput[] = [];
-      for (const msg of result.messages) {
+        const result: PollResult = await this.client.poll(st.cursor);
         if (generation !== this.pollGeneration || this.stopRequested) break;
-        receipts.push(...(await this.handleInbound(msg)));
-        typingFor = msg.from;
-      }
-      if (generation !== this.pollGeneration || this.stopRequested) break;
 
-      if (typingFor && !this.agentBridge.isBusy()) {
-        const tFor = typingFor;
-        typingFor = "";
-        await this.stopTypingFor(tFor);
-      } else {
-        typingFor = "";
-      }
-      if (generation !== this.pollGeneration || this.stopRequested) break;
+        if (result.sessionExpired) {
+          store.update((s) => {
+            if (s.pausedUntil <= Date.now()) {
+              s.pausedUntil = Date.now() + 3600_000;
+              s.lastError = t("error.sessionExpired");
+            }
+          });
+          this.setConn("expired");
+          new Notice(t("notice.sessionExpired"));
+          await sleep(30_000);
+          continue;
+        }
 
-      if (receipts.length) {
-        await this.sendReceiptReplies(receipts);
-      }
-      if (generation !== this.pollGeneration || this.stopRequested) break;
+        if (result.resetCursor) {
+          resetStreak++;
+          store.update((s) => {
+            s.cursor = "";
+            s.lastError = "";
+          });
+          this.setConn("connecting");
+          await sleep(Math.min(2000 * 2 ** (resetStreak - 1), 30_000));
+          continue;
+        }
 
-      let outboxProcessed = 0;
-      try {
-        outboxProcessed =
-          (await this.outbox?.flush(
-            this.client,
-            store,
-            this.settings.outboxFolder,
-            this.settings.inboxFolder,
-            this.settings.attachmentFolder,
-            this.settings.deleteOutboxAfterSend,
-            this.settings.dailyNotes,
-          )) ?? 0;
-      } catch {
-        /* send failures must not block polling */
-      }
+        if (result.error) {
+          store.update((s) => {
+            s.lastError = result.error ?? "";
+          });
+          this.setConn("error");
+          await sleep(backoff);
+          backoff = Math.min(backoff * 2, 30_000);
+          continue;
+        }
 
-      void store.saveNow();
-      if (result.messages.length > 0 || outboxProcessed > 0) {
+        backoff = 1000;
+        resetStreak = 0;
+        this.setConn("connected");
+        store.update((s) => {
+          if (s.lastError !== "") s.lastError = "";
+        });
+
+        if (result.cursor && result.cursor !== st.cursor) {
+          store.update((s) => {
+            s.cursor = result.cursor ?? "";
+          });
+        }
+
+        const receipts: ReceiptReplyInput[] = [];
+        for (const msg of result.messages) {
+          if (generation !== this.pollGeneration || this.stopRequested) break;
+          receipts.push(...(await this.handleInbound(msg)));
+          typingFor = msg.from;
+        }
+        if (generation !== this.pollGeneration || this.stopRequested) break;
+
+        if (typingFor && !this.agentBridge.isBusy()) {
+          const tFor = typingFor;
+          typingFor = "";
+          await this.stopTypingFor(tFor);
+        } else {
+          typingFor = "";
+        }
+        if (generation !== this.pollGeneration || this.stopRequested) break;
+
+        if (receipts.length) {
+          await this.sendReceiptReplies(receipts);
+        }
+        if (generation !== this.pollGeneration || this.stopRequested) break;
+
+        let outboxProcessed = 0;
+        try {
+          outboxProcessed =
+            (await this.outbox?.flush(
+              this.client,
+              store,
+              this.settings.outboxFolder,
+              this.settings.inboxFolder,
+              this.settings.attachmentFolder,
+              this.settings.deleteOutboxAfterSend,
+              this.settings.dailyNotes,
+            )) ?? 0;
+        } catch {
+          /* send failures must not block polling */
+        }
+
+        void store.saveNow();
+        if (result.messages.length > 0 || outboxProcessed > 0) {
+          this.notifyChange();
+        }
+      }
+    } catch {
+      // 文件/接收处理也可能抛错；当前轮失败必须释放 polling，旧轮取消不能覆盖新连接。
+      if (generation === this.pollGeneration && !this.stopRequested) {
+        console.error("[VaultPilot] WXLink polling failed");
+        this.store.update((state) => { state.lastError = "微信通道处理失败，请重新连接"; });
+        this.setConn("error");
+        new Notice("微信通道处理失败，请重新连接");
+      }
+    } finally {
+      if (generation === this.pollGeneration) {
+        this.polling = false;
         this.notifyChange();
       }
-    }
-    if (generation === this.pollGeneration) {
-      this.polling = false;
-      this.notifyChange();
     }
   }
 

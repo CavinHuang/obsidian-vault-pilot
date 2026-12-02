@@ -1,3 +1,4 @@
+import { uiAction } from "../utils/uiAction";
 import { ItemView, Notice, sanitizeHTMLToDom, TFile, WorkspaceLeaf } from "obsidian";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot, Root } from "react-dom/client";
@@ -96,22 +97,37 @@ const WeChatPublisherApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: nu
       .slice(0, 40);
   }, [app, plugin.settings.contentRootFolder, refreshSignal]);
 
+  const loadRequestRef = useRef(0);
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
   const loadTarget = useCallback(async (path?: string) => {
-    const active = app.workspace.getActiveFile();
-    const isUsableActive = Boolean(
-      active &&
-        active.extension === "md" &&
-        !active.path.startsWith("WXLink/") &&
-        !active.path.startsWith("00-凭证保险箱/")
-    );
-    const target = path
-      ? app.vault.getAbstractFileByPath(path)
-      : isUsableActive
-      ? active
-      : recentArticles[0];
-    if (target instanceof TFile) {
-      setFilePath(target.path);
-      setMarkdown(await app.vault.cachedRead(target));
+    const request = ++loadRequestRef.current;
+    try {
+      const active = app.workspace.getActiveFile();
+      const isUsableActive = Boolean(
+        active &&
+          active.extension === "md" &&
+          !active.path.startsWith("WXLink/") &&
+          !active.path.startsWith("00-凭证保险箱/")
+      );
+      const target = path
+        ? app.vault.getAbstractFileByPath(path)
+        : isUsableActive
+        ? active
+        : recentArticles[0];
+      if (target instanceof TFile) {
+        const markdown = await app.vault.cachedRead(target);
+        // 切换文章和外部刷新可交错，只显示最新目标的读取结果。
+        if (!mountedRef.current || request !== loadRequestRef.current) return;
+        setFilePath(target.path);
+        setMarkdown(markdown);
+      }
+    } catch {
+      if (mountedRef.current && request === loadRequestRef.current) new Notice("读取排版文章失败，请重试");
     }
   }, [app, recentArticles]);
 
@@ -134,7 +150,7 @@ const WeChatPublisherApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: nu
     setOptions((prev) => {
       const next = { ...prev, [key]: value };
       plugin.settings.wechatOptions = next;
-      void plugin.saveSettings();
+      void plugin.saveSettings().catch(() => new Notice("保存排版选项失败，请重试"));
       return next;
     });
   };
@@ -143,7 +159,7 @@ const WeChatPublisherApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: nu
     setOptions((prev) => {
       const next = { ...prev, [key]: !prev[key] };
       plugin.settings.wechatOptions = next;
-      void plugin.saveSettings();
+      void plugin.saveSettings().catch(() => new Notice("保存排版选项失败，请重试"));
       return next;
     });
   };
@@ -176,7 +192,7 @@ const WeChatPublisherApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: nu
   );
   const activeTheme = WECHAT_THEMES[themeId] ?? WECHAT_THEMES["mason-green"];
 
-  const copyRichHtml = async () => {
+  const copyRichHtml = uiAction(async () => {
     if (!safeHtml) return;
     try {
       const htmlBlob = new Blob([safeHtml], { type: "text/html" });
@@ -202,15 +218,15 @@ const WeChatPublisherApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: nu
     }
     setCopiedRich(true);
     window.setTimeout(() => setCopiedRich(false), 2200);
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
-  const copyRawHtml = async () => {
+  const copyRawHtml = uiAction(async () => {
     if (!safeHtml) return;
     await navigator.clipboard.writeText(safeHtml);
     new Notice("已复制纯 HTML 源代码");
     setCopiedRaw(true);
     window.setTimeout(() => setCopiedRaw(false), 2000);
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
   return (
     <div
@@ -238,7 +254,7 @@ const WeChatPublisherApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: nu
               <button
                 type="button"
                 className="vp-icon-btn"
-                onClick={() => loadTarget(filePath)}
+                onClick={uiAction(() => loadTarget(filePath), "操作失败，请重试并确认更改已保存")}
                 title="重新同步正文"
               >
                 <Icon name="refresh-cw" size={13} />
@@ -247,7 +263,7 @@ const WeChatPublisherApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: nu
             <select
               className="vp-select"
               value={filePath}
-              onChange={(e) => loadTarget(e.target.value)}
+              onChange={uiAction((e: React.ChangeEvent<HTMLSelectElement>) => loadTarget(e.target.value), "操作失败，请重试并确认更改已保存")}
             >
               {recentArticles.map((f) => (
                 <option key={f.path} value={f.path}>
@@ -288,11 +304,11 @@ const WeChatPublisherApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: nu
                     key={id}
                     type="button"
                     className={`vp-wechat-theme-card ${active ? "is-active" : ""}`}
-                    onClick={async () => {
+                    onClick={uiAction(async () => {
                       setThemeId(id);
                       plugin.settings.wechatTheme = id;
                       await plugin.saveSettings();
-                    }}
+                    }, "操作失败，请重试并确认更改已保存")}
                   >
                     <div
                       className="vp-wechat-theme-preview-chip"
@@ -504,13 +520,13 @@ const WeChatPublisherApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: nu
               <button
                 type="button"
                 className="vp-btn vp-btn-sm vp-wechat-raw-btn"
-                onClick={() =>
+                onClick={uiAction(() =>
                   plugin.openAICopilot({
                     prompt:
                       "请为这篇公众号文章提供 5 个高点击率但不标题党的备选标题，并优化开头导语。",
                     autoSend: true,
                     attachPaths: filePath ? [filePath] : undefined,
-                  })
+                  }), "操作失败，请重试并确认更改已保存")
                 }
                 disabled={!markdown}
               >

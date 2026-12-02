@@ -129,9 +129,8 @@ export function RssVirtualList<T extends { id: string }>({
   useEffect(() => {
     const vp = viewportRef.current;
     if (!vp) return;
-    if (Math.abs(vp.scrollTop - scrollTop) > 4) {
-      setScrollTop(vp.scrollTop);
-    }
+    const actualScrollTop = vp.scrollTop;
+    setScrollTop((current) => Math.abs(actualScrollTop - current) > 4 ? actualScrollTop : current);
   }, [items.length]);
 
   useEffect(() => {
@@ -142,6 +141,8 @@ export function RssVirtualList<T extends { id: string }>({
   }, [scrollResetKey]);
 
   const layout = useMemo(() => {
+    // 高度缓存在 ref 内原地更新，测量版本显式驱动布局重算。
+    void measureTick;
     const count = items.length;
     const offsets = new Array<number>(count);
     const heights = new Array<number>(count);

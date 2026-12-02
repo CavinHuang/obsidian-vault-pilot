@@ -1,3 +1,4 @@
+import { uiAction } from "../utils/uiAction";
 import { Modal, Notice, setIcon } from "obsidian";
 import type VaultPilotPlugin from "../main";
 import { CaptureTypeId } from "../settings/types";
@@ -69,6 +70,8 @@ export class QuickCaptureModal extends Modal {
   private textarea!: HTMLTextAreaElement;
   private keyHandler: ((e: KeyboardEvent) => void) | null = null;
 
+  private focusTimer: number | null = null;
+
   constructor(private plugin: VaultPilotPlugin, initialType: CaptureTypeId = "memo") {
     super(plugin.app);
     this.selectedType = initialType;
@@ -133,7 +136,7 @@ export class QuickCaptureModal extends Modal {
     this.textarea.addEventListener("keydown", (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
         e.preventDefault();
-        this.submit();
+        uiAction(() => this.submit())();
       }
     });
 
@@ -168,7 +171,7 @@ export class QuickCaptureModal extends Modal {
     setIcon(saveIc, "corner-down-left");
     saveBtn.createSpan({ text: "保存捕捉" });
     saveBtn.createSpan({ text: "Ctrl+Enter", cls: "vp-kbd" });
-    saveBtn.addEventListener("click", () => this.submit());
+    saveBtn.addEventListener("click", uiAction(() => this.submit()));
 
     // Alt+1..5 route switching
     this.keyHandler = (e: KeyboardEvent) => {
@@ -180,16 +183,22 @@ export class QuickCaptureModal extends Modal {
         }
       }
     };
-    window.addEventListener("keydown", this.keyHandler);
+    contentEl.win.addEventListener("keydown", this.keyHandler);
 
     this.renderExtraFields();
     this.updatePreview();
-    setTimeout(() => this.textarea.focus(), 20);
+    // 焦点计时器归属当前模态窗口，关闭后不能继续操作已销毁的输入框。
+    this.focusTimer = contentEl.win.setTimeout(() => {
+      this.focusTimer = null;
+      if (this.textarea.isConnected) this.textarea.focus();
+    }, 20);
   }
 
   onClose(): void {
+    if (this.focusTimer !== null) this.contentEl.win.clearTimeout(this.focusTimer);
+    this.focusTimer = null;
     if (this.keyHandler) {
-      window.removeEventListener("keydown", this.keyHandler);
+      this.contentEl.win.removeEventListener("keydown", this.keyHandler);
       this.keyHandler = null;
     }
     this.tabButtons.clear();
@@ -228,7 +237,7 @@ export class QuickCaptureModal extends Modal {
       titleInput.addEventListener("keydown", (e) => {
         if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
           e.preventDefault();
-          this.submit();
+          uiAction(() => this.submit())();
         }
       });
     }

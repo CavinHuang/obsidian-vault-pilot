@@ -8,7 +8,7 @@ VaultPilot Workbench brings daily focus, quick capture, RSS reading, AI assistan
 
 ### Requirements and installation
 
-Requires **Obsidian 1.8.7 or later on desktop**. Mobile is not supported because the plugin uses Node.js and desktop integrations. The plugin identifier is `vaultpilot-workbench`. While community review is pending, download `main.js`, `manifest.json`, and `styles.css` from the same GitHub release and copy them into `.obsidian/plugins/vaultpilot-workbench/` inside your vault. Enable the plugin in Obsidian's Community plugins settings.
+Requires **Obsidian 1.8.7 or later on desktop**. Mobile is not supported because the plugin uses Node.js and desktop integrations. Install from the [community listing](https://community.obsidian.md/plugins/vaultpilot-workbench) using **Add to Obsidian**. For manual installation, download `main.js`, `manifest.json`, and `styles.css` from the same GitHub release and copy them into your vault's configured plugin directory under `vaultpilot-workbench` (normally `.obsidian/plugins/vaultpilot-workbench/`). Enable the plugin in Obsidian's Community plugins settings.
 
 ### Network access, accounts, and privacy
 
@@ -40,16 +40,54 @@ Plugin configuration, API keys, and local focus/task activity records are stored
 
 ## 安装与使用
 
-社区市场上架前可以手动安装：
+可以从[社区市场页面](https://community.obsidian.md/plugins/vaultpilot-workbench)点击 **Add to Obsidian** 安装，也可以手动安装：
 
 1. 从 [GitHub Releases](https://github.com/CavinHuang/obsidian-vault-pilot/releases) 下载同一版本的 `main.js`、`manifest.json`、`styles.css`。
-2. 将三个文件放到笔记库的 `.obsidian/plugins/vaultpilot-workbench/` 目录。
+2. 将三个文件放到笔记库的 `.obsidian/plugins/vaultpilot-workbench/` 目录；使用自定义配置目录时，请替换 `.obsidian`。
 3. 在 Obsidian 设置中允许社区插件，重新加载后启用 **VaultPilot Workbench**。
 4. 通过命令面板打开工作台或快速捕捉，并在设置中配置所需功能。
 
 最低支持 Obsidian 1.8.7，与当前语言 API 的版本要求一致；构建 CI 不能代替 Obsidian 内的加载与交互验收。
 
 1.0.1 起使用新的插件标识。之前手动安装到 `vault-pilot` 目录的用户，请先备份插件数据，停用旧版本后再安装新版本；不会自动搬移旧目录的数据。
+
+## Screenshots / 界面截图
+
+Captured in Obsidian 1.15.0 with an isolated demo vault. Notes, conversations, and cached feed articles are synthetic examples; the AI screenshot uses offline mode and does not demonstrate a live provider response.
+
+以下为独立演示库中的真实界面截图。笔记、会话和 RSS 缓存均为合成示例；AI 截图使用离线模式，不代表真实供应商回复。
+
+### Workbench / 工作台
+
+Knowledge pulse, activity trends, and shortcuts to tasks and vault organization.
+
+知识脉冲、活动趋势，以及任务与笔记库治理入口。
+
+![Workbench with knowledge pulse and activity trends / 工作台知识脉冲与活动趋势](docs/screenshots/workbench.png)
+
+### AI copilot / AI 副驾驶
+
+Note context, conversation, and actions to save or reuse a response.
+
+笔记上下文、对话，以及回复的保存与复用操作。
+
+![AI copilot with a synthetic offline conversation / AI 副驾驶离线示例会话](docs/screenshots/ai-copilot.png)
+
+### RSS reader / RSS 阅读器
+
+Feed groups, read and starred states, calendar, and reading activity.
+
+订阅分组、已读与收藏状态、日历及阅读活动。
+
+![RSS reader with cached demo articles / RSS 阅读器与演示文章缓存](docs/screenshots/rss-reader.png)
+
+### Appearance settings / 外观设置
+
+Theme presets, accent colors, card styles, and cover options.
+
+主题预设、强调色、卡片样式与封面配置。
+
+![Appearance and cover settings / 主题外观与封面设置](docs/screenshots/settings.png)
 
 ## 网络、账户与文件访问
 

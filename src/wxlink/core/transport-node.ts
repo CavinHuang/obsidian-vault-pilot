@@ -1,3 +1,4 @@
+import { setTimeout as setNetworkTimeout, clearTimeout as clearNetworkTimeout } from "node:timers";
 /**
  * HTTP transport on Node's http/https: bypasses Obsidian's requestUrl IPC channel,
  * which has no timeout/cancel and can wedge the app when a host misbehaves (see
@@ -58,21 +59,19 @@ export class NodeTransport implements HttpTransport {
       // idle timeout: killed only when the connection goes silent; slow-but-flowing
       // downloads (WeChat WAF slow-drip) run to completion
       let settled = false;
-      let deadline: number | undefined;
+      let deadline: ReturnType<typeof setNetworkTimeout> | undefined;
       const arm = (): void => {
-        if (deadline) window.clearTimeout(deadline);
-        deadline = window.setTimeout(() => {
+        if (deadline) clearNetworkTimeout(deadline);
+        deadline = setNetworkTimeout(() => {
           req.destroy(new HttpError('request timeout', 0, true));
         }, timeoutMs);
       };
       const settle = (fn: () => void): void => {
         if (settled) return;
         settled = true;
-        if (deadline) window.clearTimeout(deadline);
+        if (deadline) clearNetworkTimeout(deadline);
         fn();
       };
-      arm();
-
       const req = mod.request(
         parsed,
         { method, headers, timeout: timeoutMs },
@@ -84,7 +83,7 @@ export class NodeTransport implements HttpTransport {
             res.resume(); // drain the redirect body
             if (loc) {
               settled = true;
-              window.clearTimeout(deadline);
+              clearNetworkTimeout(deadline);
               const nextMethod = method === 'POST' && status !== 307 && status !== 308 ? 'GET' : method;
               const nextBody = nextMethod === 'GET' ? undefined : body;
               this.request(nextMethod, new URL(loc, parsed).toString(), headers, nextBody, timeoutMs, redirects + 1).then(
@@ -138,6 +137,8 @@ export class NodeTransport implements HttpTransport {
         });
       });
 
+      // request 构造可能同步抛错；请求建立后才计时，避免截止回调访问未初始化的 req。
+      arm();
       if (body !== undefined) req.write(Buffer.from(body instanceof ArrayBuffer ? new Uint8Array(body) : body));
       req.end();
     });

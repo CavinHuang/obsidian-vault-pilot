@@ -1,3 +1,4 @@
+import { uiAction } from "../utils/uiAction";
 import { Editor, Modal, Notice, setIcon, TFile } from "obsidian";
 import type VaultPilotPlugin from "../main";
 
@@ -16,6 +17,8 @@ export class AnnotationModal extends Modal {
   private markSource = true;
   private sendToMemo = true;
   private selectedTags = new Set<string>(["#批注"]);
+
+  private focusTimer: number | null = null;
 
   constructor(
     private plugin: VaultPilotPlugin,
@@ -92,7 +95,7 @@ export class AnnotationModal extends Modal {
     textarea.addEventListener("keydown", (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
         e.preventDefault();
-        this.submit();
+        uiAction(() => this.submit())();
       }
     });
 
@@ -149,9 +152,18 @@ export class AnnotationModal extends Modal {
     const subIc = submitBtn.createSpan({ cls: "vp-svg-icon" });
     setIcon(subIc, "send");
     submitBtn.createSpan({ text: "推送至速记并保存" });
-    submitBtn.addEventListener("click", () => this.submit());
+    submitBtn.addEventListener("click", uiAction(() => this.submit()));
 
-    setTimeout(() => textarea.focus(), 20);
+    // 焦点计时器归属当前模态窗口，关闭后不能继续操作已销毁的输入框。
+    this.focusTimer = contentEl.win.setTimeout(() => {
+      this.focusTimer = null;
+      if (textarea.isConnected) textarea.focus();
+    }, 20);
+  }
+
+  onClose(): void {
+    if (this.focusTimer !== null) this.contentEl.win.clearTimeout(this.focusTimer);
+    this.focusTimer = null;
   }
 
   private async submit(): Promise<void> {

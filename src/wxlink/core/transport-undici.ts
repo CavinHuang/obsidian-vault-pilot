@@ -1,3 +1,4 @@
+import { setTimeout as setNetworkTimeout, clearTimeout as clearNetworkTimeout } from "node:timers";
 /** Node's fetch stack for the WeChat gateway, including QR login and media. */
 import { Agent, fetch } from 'undici';
 import type { HttpResponse, HttpTransport } from './http';
@@ -28,7 +29,7 @@ export class UndiciTransport implements HttpTransport {
     timeoutMs: number,
   ): Promise<HttpResponse> {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setNetworkTimeout(() => controller.abort(), timeoutMs);
     try {
       const resp = await fetch(url, {
         method,
@@ -46,7 +47,7 @@ export class UndiciTransport implements HttpTransport {
       const timeout = controller.signal.aborted;
       throw new HttpError(timeout ? 'request timeout' : String((e as Error)?.message ?? e), 0, timeout);
     } finally {
-      window.clearTimeout(timer);
+      clearNetworkTimeout(timer);
     }
   }
 }

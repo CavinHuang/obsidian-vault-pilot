@@ -1,3 +1,4 @@
+import { uiAction } from "../utils/uiAction";
 import { App, normalizePath, Notice, Platform, PluginSettingTab, setIcon, Setting, TextComponent, TFile } from "obsidian";
 import type VaultPilotPlugin from "../main";
 import { DetectedAgentInfo } from "../ai/AgentDetector";
@@ -108,9 +109,9 @@ export class VaultPilotSettingTab extends PluginSettingTab {
         t.inputEl.autocomplete = "off";
         t.setPlaceholder(placeholder)
           .setValue(initialValue)
-          .onChange(async (val) => {
+          .onChange(uiAction(async (val) => {
             await onChange(val.trim());
-          });
+          }));
       })
       .addExtraButton((btn) => {
         btn
@@ -179,7 +180,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
     setIcon(scanIc, this.isScanningAgents ? "loader-2" : "refresh-cw");
     scanBtn.createSpan({ text: this.isScanningAgents ? "扫描中…" : "扫描本机 Agent" });
     scanBtn.disabled = this.isScanningAgents;
-    scanBtn.addEventListener("click", async () => {
+    scanBtn.addEventListener("click", uiAction(async () => {
       this.isScanningAgents = true;
       this.renderAgentDetectionCenter(container);
       try {
@@ -188,7 +189,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
         this.isScanningAgents = false;
         this.renderAgentDetectionCenter(container);
       }
-    });
+    }));
 
     if (cached.length > 0) {
       const rec = this.plugin.agentDetector.getRecommended(cached);
@@ -204,7 +205,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
         const useIc = useRecBtn.createSpan({ cls: "vp-svg-icon" });
         setIcon(useIc, "zap");
         useRecBtn.createSpan({ text: `一键启用 ${rec.primary.name}` });
-        useRecBtn.addEventListener("click", () => this.activateDetectedAgent(rec.primary));
+        useRecBtn.addEventListener("click", uiAction(() => this.activateDetectedAgent(rec.primary)));
       }
     } else {
       hero.createDiv({
@@ -219,15 +220,14 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       if (!this.isScanningAgents && lastScanned === null) {
         this.isScanningAgents = true;
         this.renderAgentDetectionCenter(container);
-        this.plugin.agentDetector
-          .scanAll(false)
-          .catch(() => {})
-          .finally(() => {
+        uiAction(async () => {
+          try {
+            await this.plugin.agentDetector.scanAll(false);
+          } finally {
             this.isScanningAgents = false;
-            if (container.isConnected) {
-              this.renderAgentDetectionCenter(container);
-            }
-          });
+            if (container.isConnected) this.renderAgentDetectionCenter(container);
+          }
+        }, "Agent 扫描失败，请手动重试")();
       }
       return;
     }
@@ -285,7 +285,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           cls: isCurrent ? "vp-btn vp-btn-xs vp-btn-primary" : "vp-btn vp-btn-xs",
         });
         enableBtn.disabled = isCurrent;
-        enableBtn.addEventListener("click", () => this.activateDetectedAgent(agent));
+        enableBtn.addEventListener("click", uiAction(() => this.activateDetectedAgent(agent)));
 
         const testOneBtn = actions.createEl("button", {
           type: "button",
@@ -294,7 +294,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
         const tIc = testOneBtn.createSpan({ cls: "vp-svg-icon" });
         setIcon(tIc, "plug-zap");
         testOneBtn.createSpan({ text: "测试" });
-        testOneBtn.addEventListener("click", async () => {
+        testOneBtn.addEventListener("click", uiAction(async () => {
           testOneBtn.disabled = true;
           testStatusEl.className = "vp-agent-test-status is-testing";
           testStatusEl.setText("探测中…");
@@ -313,7 +313,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           } finally {
             testOneBtn.disabled = false;
           }
-        });
+        }));
       } else if (agent.installCmd) {
         const copyInstall = actions.createEl("button", {
           type: "button",
@@ -323,17 +323,17 @@ export class VaultPilotSettingTab extends PluginSettingTab {
         const cIc = copyInstall.createSpan({ cls: "vp-svg-icon" });
         setIcon(cIc, "copy");
         copyInstall.createSpan({ text: "复制安装命令" });
-        copyInstall.addEventListener("click", async () => {
+        copyInstall.addEventListener("click", uiAction(async () => {
           await navigator.clipboard.writeText(agent.installCmd!);
           new Notice(`已复制安装命令：${agent.installCmd}`);
-        });
+        }));
       } else {
         const cfgBtn = actions.createEl("button", {
           type: "button",
           text: "去配置",
           cls: "vp-btn vp-btn-xs vp-btn-ghost",
         });
-        cfgBtn.addEventListener("click", () => this.activateDetectedAgent(agent));
+        cfgBtn.addEventListener("click", uiAction(() => this.activateDetectedAgent(agent)));
       }
     }
   }
@@ -429,12 +429,12 @@ export class VaultPilotSettingTab extends PluginSettingTab {
         for (const opt of ALL_BACKEND_OPTIONS) {
           d.addOption(opt.id, opt.label);
         }
-        d.setValue(s.ai.backend).onChange(async (val) => {
+        d.setValue(s.ai.backend).onChange(uiAction(async (val) => {
           s.ai.backend = val as AIBackendType;
           await this.plugin.saveSettings();
           this.plugin.refreshOpenViews();
           this.display();
-        });
+        }));
       });
 
     // Backend-specific configuration fields
@@ -446,10 +446,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           t
             .setPlaceholder("claude 或 E:\\volta\\bin\\claude.cmd")
             .setValue(s.ai.claudeCliPath)
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.ai.claudeCliPath = val.trim();
               await this.plugin.saveSettings();
-            })
+            }))
         );
     } else if (s.ai.backend === "pi-cli") {
       new Setting(aiBody)
@@ -459,10 +459,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           t
             .setPlaceholder("pi 或 E:\\volta\\bin\\pi.cmd")
             .setValue(s.ai.piCliPath ?? "pi")
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.ai.piCliPath = val.trim();
               await this.plugin.saveSettings();
-            })
+            }))
         );
 
       new Setting(aiBody)
@@ -472,11 +472,11 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           t
             .setPlaceholder("留空使用 pi 默认配置，如 deepseek/deepseek-chat")
             .setValue(s.ai.piCliModel ?? "")
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.ai.piCliModel = val.trim();
               await this.plugin.saveSettings();
               this.plugin.refreshOpenViews();
-            })
+            }))
         );
     } else if (s.ai.backend === "codex-cli") {
       new Setting(aiBody)
@@ -486,10 +486,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           t
             .setPlaceholder("codex")
             .setValue(s.ai.codexCliPath ?? "")
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.ai.codexCliPath = val.trim();
               await this.plugin.saveSettings();
-            })
+            }))
         );
     } else if (s.ai.backend === "zcode-cli") {
       new Setting(aiBody)
@@ -499,10 +499,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           t
             .setPlaceholder("zcode")
             .setValue(s.ai.zcodeCliPath ?? "")
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.ai.zcodeCliPath = val.trim();
               await this.plugin.saveSettings();
-            })
+            }))
         );
     } else if (s.ai.backend === "opencode-cli") {
       new Setting(aiBody)
@@ -512,10 +512,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           t
             .setPlaceholder("opencode")
             .setValue(s.ai.opencodeCliPath ?? "")
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.ai.opencodeCliPath = val.trim();
               await this.plugin.saveSettings();
-            })
+            }))
         );
     } else if (s.ai.backend === "gemini-cli") {
       new Setting(aiBody)
@@ -525,10 +525,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           t
             .setPlaceholder("gemini")
             .setValue(s.ai.geminiCliPath ?? "")
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.ai.geminiCliPath = val.trim();
               await this.plugin.saveSettings();
-            })
+            }))
         );
     } else if (s.ai.backend === "custom-cli") {
       new Setting(aiBody)
@@ -538,10 +538,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           t
             .setPlaceholder("例如 my-agent 或 C:\\tools\\agent.exe")
             .setValue(s.ai.customCliCommand ?? "")
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.ai.customCliCommand = val.trim();
               await this.plugin.saveSettings();
-            })
+            }))
         );
 
       new Setting(aiBody)
@@ -551,10 +551,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           t
             .setPlaceholder("-p {{prompt}}")
             .setValue(s.ai.customCliArgs ?? "-p")
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.ai.customCliArgs = val;
               await this.plugin.saveSettings();
-            })
+            }))
         );
     } else if (s.ai.backend === "ollama") {
       new Setting(aiBody)
@@ -564,10 +564,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           t
             .setPlaceholder("http://127.0.0.1:11434")
             .setValue(s.ai.ollamaBaseUrl || "http://127.0.0.1:11434")
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.ai.ollamaBaseUrl = val.trim() || "http://127.0.0.1:11434";
               await this.plugin.saveSettings();
-            })
+            }))
         );
 
       const ollamaDetected = this.plugin.agentDetector
@@ -582,11 +582,11 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           .addDropdown((d) => {
             const list = Array.from(new Set([s.ai.ollamaModel, ...detectedModels].filter(Boolean)));
             for (const m of list) d.addOption(m, m);
-            d.setValue(s.ai.ollamaModel || detectedModels[0]).onChange(async (val) => {
+            d.setValue(s.ai.ollamaModel || detectedModels[0]).onChange(uiAction(async (val) => {
               s.ai.ollamaModel = val;
               await this.plugin.saveSettings();
               this.plugin.refreshOpenViews();
-            });
+            }));
           });
       }
 
@@ -597,11 +597,11 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           t
             .setPlaceholder("qwen2.5:7b")
             .setValue(s.ai.ollamaModel ?? "")
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.ai.ollamaModel = val.trim();
               await this.plugin.saveSettings();
               this.plugin.refreshOpenViews();
-            })
+            }))
         );
     } else if (s.ai.backend === "openai-compatible") {
       const presetBlock = aiBody.createDiv({ cls: "vp-ai-presets-block" });
@@ -619,14 +619,14 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           attr: { title: `${preset.baseUrl} · ${preset.defaultModel}` },
         });
         pill.createSpan({ text: preset.label });
-        pill.addEventListener("click", async () => {
+        pill.addEventListener("click", uiAction(async () => {
           s.ai.openaiBaseUrl = preset.baseUrl;
           s.ai.openaiModel = preset.defaultModel;
           await this.plugin.saveSettings();
           this.plugin.refreshOpenViews();
           new Notice(`已应用预设：${preset.label}（${preset.defaultModel}）`);
           this.display();
-        });
+        }));
       }
 
       new Setting(aiBody)
@@ -636,10 +636,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           t
             .setPlaceholder("https://api.deepseek.com/v1")
             .setValue(s.ai.openaiBaseUrl)
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.ai.openaiBaseUrl = val.trim();
               await this.plugin.saveSettings();
-            })
+            }))
         );
 
       this.addSecretKeySetting(
@@ -662,11 +662,11 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           t
             .setPlaceholder("deepseek-chat")
             .setValue(s.ai.openaiModel)
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.ai.openaiModel = val.trim();
               await this.plugin.saveSettings();
               this.plugin.refreshOpenViews();
-            })
+            }))
         );
     } else if (s.ai.backend === "anthropic") {
       new Setting(aiBody)
@@ -676,10 +676,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           t
             .setPlaceholder("https://api.anthropic.com")
             .setValue(s.ai.anthropicBaseUrl)
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.ai.anthropicBaseUrl = val.trim();
               await this.plugin.saveSettings();
-            })
+            }))
         );
 
       this.addSecretKeySetting(
@@ -702,11 +702,11 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           t
             .setPlaceholder("claude-3-5-sonnet-latest")
             .setValue(s.ai.anthropicModel)
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.ai.anthropicModel = val.trim();
               await this.plugin.saveSettings();
               this.plugin.refreshOpenViews();
-            })
+            }))
         );
     } else if (s.ai.backend === "gemini") {
       new Setting(aiBody)
@@ -716,10 +716,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           t
             .setPlaceholder("https://generativelanguage.googleapis.com/v1beta")
             .setValue(s.ai.geminiBaseUrl)
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.ai.geminiBaseUrl = val.trim();
               await this.plugin.saveSettings();
-            })
+            }))
         );
 
       this.addSecretKeySetting(
@@ -742,11 +742,11 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           t
             .setPlaceholder("gemini-2.5-flash")
             .setValue(s.ai.geminiModel)
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.ai.geminiModel = val.trim();
               await this.plugin.saveSettings();
               this.plugin.refreshOpenViews();
-            })
+            }))
         );
     }
 
@@ -759,20 +759,20 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           for (const opt of ALL_BACKEND_OPTIONS) {
             if (opt.id !== "heuristic-only") d.addOption(opt.id, opt.label);
           }
-          d.setValue(s.ai.fallbackBackend ?? "heuristic-only").onChange(async (val) => {
+          d.setValue(s.ai.fallbackBackend ?? "heuristic-only").onChange(uiAction(async (val) => {
             s.ai.fallbackBackend = val as AIBackendType;
             await this.plugin.saveSettings();
-          });
+          }));
         });
 
       new Setting(aiBody)
         .setName("以 Vault 根目录运行 CLI（自动读取 AGENTS.md）")
         .setDesc("启动本地 CLI Agent 时自动将工作目录设为当前知识库根目录，使其遵循 AGENTS.md 护栏")
         .addToggle((t) =>
-          t.setValue(s.ai.passVaultCwd ?? true).onChange(async (val) => {
+          t.setValue(s.ai.passVaultCwd ?? true).onChange(uiAction(async (val) => {
             s.ai.passVaultCwd = val;
             await this.plugin.saveSettings();
-          })
+          }))
         );
 
       const tempSetting = new Setting(aiBody)
@@ -783,13 +783,13 @@ export class VaultPilotSettingTab extends PluginSettingTab {
             .setLimits(0, 1, 0.05)
             .setValue(s.ai.temperature ?? 0.3)
             .setDynamicTooltip()
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.ai.temperature = Number(val.toFixed(2));
               tempSetting.setDesc(
                 `当前：${s.ai.temperature.toFixed(2)}（越低越稳定精准，越高越具创造性）`
               );
               await this.plugin.saveSettings();
-            })
+            }))
         );
 
       new Setting(aiBody)
@@ -799,13 +799,13 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           t
             .setPlaceholder("24000")
             .setValue(String(s.ai.maxContextChars || 24000))
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               const n = parseInt(val, 10);
               if (!isNaN(n) && n >= 2000) {
                 s.ai.maxContextChars = n;
                 await this.plugin.saveSettings();
               }
-            })
+            }))
         );
 
       new Setting(aiBody)
@@ -815,10 +815,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           t
             .setPlaceholder("例如：请始终使用简洁中文回答，引用库内笔记时使用 [[双链]] 格式…")
             .setValue(s.ai.systemPrompt ?? "")
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.ai.systemPrompt = val;
               await this.plugin.saveSettings();
-            })
+            }))
         );
     }
 
@@ -826,10 +826,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       .setName("Secret Guard AI 脱敏护栏（出站防火墙 · 推荐开启）")
       .setDesc("自动拦截账号/密码/密钥/2FA链接/私钥等敏感文件与聊天内容，严禁将任何凭证发送给外部或本地 AI")
       .addToggle((t) =>
-        t.setValue(s.ai.redactSecrets ?? true).onChange(async (val) => {
+        t.setValue(s.ai.redactSecrets ?? true).onChange(uiAction(async (val) => {
           s.ai.redactSecrets = val;
           await this.plugin.saveSettings();
-        })
+        }))
       );
 
     // Live connection test bar
@@ -852,7 +852,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
     setIcon(copIc, "sparkles");
     openCopilotBtn.createSpan({ text: "打开 AI 副驾驶" });
     openCopilotBtn.addEventListener("click", () => {
-      this.plugin.openAICopilot({ attachActiveNote: true });
+      uiAction(() => this.plugin.openAICopilot({ attachActiveNote: true }))();
     });
 
     const testResultEl = testRow.createDiv({ cls: "vp-ai-test-result" });
@@ -863,7 +863,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       cls: "vp-meta",
     });
 
-    testBtn.addEventListener("click", async () => {
+    testBtn.addEventListener("click", uiAction(async () => {
       testBtn.disabled = true;
       testBtnLabel.setText("测试中…");
       testResultEl.empty();
@@ -903,7 +903,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
         testBtn.disabled = false;
         testBtnLabel.setText("测试当前引擎连接");
       }
-    });
+    }));
 
     // =========================================================================
     // 2. 主题外观、Hero 头图与背景壁纸工作室
@@ -934,10 +934,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       text: "恢复默认主题",
       cls: "vp-btn vp-btn-xs",
     });
-    resetThemeBtn.addEventListener("click", async () => {
+    resetThemeBtn.addEventListener("click", uiAction(async () => {
       await this.plugin.resetThemeToDefaults();
       this.display();
-    });
+    }));
 
     const recipeGrid = readBody.createDiv({ cls: "vp-theme-recipe-grid" });
     for (const rec of THEME_RECIPES) {
@@ -950,10 +950,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       const meta = card.createDiv({ cls: "vp-theme-recipe-meta" });
       meta.createDiv({ text: rec.label, cls: "vp-theme-recipe-title" });
       meta.createDiv({ text: rec.desc, cls: "vp-theme-recipe-desc" });
-      card.addEventListener("click", async () => {
+      card.addEventListener("click", uiAction(async () => {
         await this.plugin.applyThemeRecipe(rec.id);
         this.display();
-      });
+      }));
     }
 
     // 2B. 画风、强调色、圆角与层次深度
@@ -972,10 +972,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           .addOption("pastel-aurora", "柔光极光（Pastel Aurora）")
           .addOption("midnight-indigo", "深空星夜（Midnight Indigo）")
           .setValue(activeVisualStyle)
-          .onChange(async (val) => {
+          .onChange(uiAction(async (val) => {
             await this.plugin.setVisualStyle(val as VisualStyleId);
             this.display();
-          })
+          }))
       );
 
     new Setting(readBody)
@@ -985,13 +985,13 @@ export class VaultPilotSettingTab extends PluginSettingTab {
         for (const item of ACCENT_PRESET_PALETTE) {
           d.addOption(item.id, `${item.label}（${item.hint}）`);
         }
-        return d.setValue(s.readingTheme.accent ?? "indigo").onChange(async (val) => {
+        return d.setValue(s.readingTheme.accent ?? "indigo").onChange(uiAction(async (val) => {
           s.readingTheme.accent = val as ReadingAccentPreset;
           await this.plugin.saveSettings();
           this.plugin.applyReadingTheme();
           this.plugin.refreshOpenViews();
           this.display();
-        });
+        }));
       });
 
     if (s.readingTheme.accent === "custom") {
@@ -999,18 +999,18 @@ export class VaultPilotSettingTab extends PluginSettingTab {
         .setName("自定义强调色值")
         .setDesc("支持拾色器或直接输入十六进制色值（例如 #5264d8）")
         .addColorPicker((cp) =>
-          cp.setValue(s.readingTheme.customAccentColor || "#5264d8").onChange(async (val) => {
+          cp.setValue(s.readingTheme.customAccentColor || "#5264d8").onChange(uiAction(async (val) => {
             s.readingTheme.customAccentColor = val;
             await this.plugin.saveSettings();
             this.plugin.applyReadingTheme();
             this.plugin.refreshOpenViews();
-          })
+          }))
         )
         .addText((t) =>
           t
             .setPlaceholder("#5264d8")
             .setValue(s.readingTheme.customAccentColor || "#5264d8")
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               const trimmed = val.trim();
               if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(trimmed)) {
                 s.readingTheme.customAccentColor = trimmed;
@@ -1018,7 +1018,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
                 this.plugin.applyReadingTheme();
                 this.plugin.refreshOpenViews();
               }
-            })
+            }))
         );
     }
 
@@ -1031,11 +1031,11 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           .addOption("rounded", "优雅圆角（Rounded · 默认）")
           .addOption("soft", "柔和润角（Soft · 22px）")
           .setValue(s.readingTheme.cornerStyle ?? "rounded")
-          .onChange(async (val) => {
+          .onChange(uiAction(async (val) => {
             s.readingTheme.cornerStyle = val as CornerStylePreset;
             await this.plugin.saveSettings();
             this.plugin.applyReadingTheme();
-          })
+          }))
       );
 
     new Setting(readBody)
@@ -1047,23 +1047,23 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           .addOption("balanced", "双壳微光（Balanced · 默认推荐）")
           .addOption("elevated", "立体浮雕（Elevated · 更强纵深）")
           .setValue(s.readingTheme.surfaceDepth ?? "balanced")
-          .onChange(async (val) => {
+          .onChange(uiAction(async (val) => {
             s.readingTheme.surfaceDepth = val as SurfaceDepthPreset;
             await this.plugin.saveSettings();
             this.plugin.applyReadingTheme();
-          })
+          }))
       );
 
     new Setting(readBody)
       .setName("全局 Obsidian 界面美化（Chrome Theme）")
       .setDesc("美化标签页胶囊、文件树层级引导线、侧边栏、状态栏、命令面板、滚动条与属性卡片（Windows 零残影安全）")
       .addToggle((t) =>
-        t.setValue(s.readingTheme.chromeTheme ?? true).onChange(async (val) => {
+        t.setValue(s.readingTheme.chromeTheme ?? true).onChange(uiAction(async (val) => {
           s.readingTheme.chromeTheme = val;
           await this.plugin.saveSettings();
           this.plugin.applyReadingTheme();
           this.display();
-        })
+        }))
       );
 
     // 2C. 封面与背景配图（Hero 与全局壁纸共用）
@@ -1080,10 +1080,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           .addOption("pixel", "像素灯塔（Crisp Pixel）")
           .addOption("photo", "摄影画廊（Photo Gallery · 可选配图）")
           .setValue(s.readingTheme.heroMode ?? "pixel")
-          .onChange(async (val) => {
+          .onChange(uiAction(async (val) => {
             await this.plugin.setHeroMode(val as HeroMode);
             this.display();
-          })
+          }))
       );
 
     // Visual Hero Gallery Grid (shared image for both Hero and global background)
@@ -1128,7 +1128,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       cls: "vp-btn vp-btn-xs vp-btn-primary",
     });
     heroUploadBtn.addEventListener("click", () => heroFileInput.click());
-    heroFileInput.addEventListener("change", async () => {
+    heroFileInput.addEventListener("change", uiAction(async () => {
       const picked = heroFileInput.files?.[0];
       if (!picked) return;
       const savedPath = await this.plugin.importLocalImageToVault(picked, "hero");
@@ -1141,7 +1141,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
         this.plugin.refreshOpenViews();
         this.display();
       }
-    });
+    }));
 
     const heroGalleryGrid = heroGalleryWrap.createDiv({ cls: "vp-hero-gallery-grid" });
     const seenHeroPaths = new Set<string>();
@@ -1199,7 +1199,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       const imgWrap = card.createDiv({ cls: "vp-hero-thumb-img" });
       imgWrap.createEl("img", { attr: { src: item.url, alt: item.label } });
       card.createDiv({ text: item.label, cls: "vp-hero-thumb-label" });
-      card.addEventListener("click", async () => {
+      card.addEventListener("click", uiAction(async () => {
         s.heroAutoByTime = false;
         s.bannerImagePath = item.path;
         s.readingTheme.heroMode = "photo";
@@ -1207,7 +1207,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
         this.plugin.applyReadingTheme();
         this.plugin.refreshOpenViews();
         this.display();
-      });
+      }));
     }
 
     new Setting(readBody)
@@ -1217,24 +1217,24 @@ export class VaultPilotSettingTab extends PluginSettingTab {
         t
           .setPlaceholder(DEFAULT_SETTINGS.bannerImagePath)
           .setValue(s.bannerImagePath)
-          .onChange(async (val) => {
+          .onChange(uiAction(async (val) => {
             s.bannerImagePath = val.trim();
             await this.plugin.saveSettings();
             this.plugin.applyReadingTheme();
             this.plugin.refreshOpenViews();
-          })
+          }))
       );
 
     new Setting(readBody)
       .setName("随时间自动切换封面（晨 / 午 / 暮 / 夜）")
       .setDesc("开启后按本地时段自动切换光影封面；手动切换封面会自动关闭此项")
       .addToggle((t) =>
-        t.setValue(s.heroAutoByTime).onChange(async (val) => {
+        t.setValue(s.heroAutoByTime).onChange(uiAction(async (val) => {
           s.heroAutoByTime = val;
           await this.plugin.saveSettings();
           this.plugin.applyReadingTheme();
           this.plugin.refreshOpenViews();
-        })
+        }))
       );
 
     new Setting(readBody)
@@ -1246,12 +1246,12 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           .addOption("standard", "标准（200px · 默认推荐）")
           .addOption("tall", "宽阔画幅（280px · 沉浸风景展示）")
           .setValue(s.readingTheme.heroHeight ?? "standard")
-          .onChange(async (val) => {
+          .onChange(uiAction(async (val) => {
             s.readingTheme.heroHeight = val as HeroHeightPreset;
             s.heroCompact = val === "compact";
             await this.plugin.saveSettings();
             this.plugin.refreshOpenViews();
-          })
+          }))
       );
 
     if ((s.readingTheme.heroMode ?? "pixel") === "photo") {
@@ -1264,12 +1264,12 @@ export class VaultPilotSettingTab extends PluginSettingTab {
             .addOption("natural", "原比例完整展开（按原图比例铺开，上限 620px）")
             .addOption("contain-blur", "居中画框 · 羽化衬底（适合竖图或方图不裁切）")
             .setValue(s.readingTheme.heroFitMode ?? "cover")
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.readingTheme.heroFitMode = val as HeroFitMode;
               await this.plugin.saveSettings();
               this.plugin.refreshOpenViews();
               this.display();
-            })
+            }))
         );
 
       if ((s.readingTheme.heroFitMode ?? "cover") === "cover") {
@@ -1282,12 +1282,12 @@ export class VaultPilotSettingTab extends PluginSettingTab {
               .setLimits(0, 100, 2)
               .setValue(focalY)
               .setDynamicTooltip()
-              .onChange(async (val) => {
+              .onChange(uiAction(async (val) => {
                 s.readingTheme.heroFocalY = val;
                 focalSetting.setDesc(`当前：${val}%（0% 偏顶部天空，50% 居中，100% 偏底部地景）`);
                 await this.plugin.saveSettings();
                 this.plugin.refreshOpenViews();
-              })
+              }))
           );
       }
 
@@ -1300,7 +1300,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
             .setLimits(0, 0.65, 0.02)
             .setValue(s.readingTheme.heroOverlayOpacity ?? 0.18)
             .setDynamicTooltip()
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               const rounded = Number(val.toFixed(2));
               s.readingTheme.heroOverlayOpacity = rounded;
               overlaySetting.setDesc(
@@ -1308,7 +1308,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
               );
               await this.plugin.saveSettings();
               this.plugin.refreshOpenViews();
-            })
+            }))
         );
     }
 
@@ -1342,13 +1342,13 @@ export class VaultPilotSettingTab extends PluginSettingTab {
               : "实验性桌面透底（Win11 Acrylic 亚克力）"
           )
           .setValue(currentGlassMode)
-          .onChange(async (val) => {
+          .onChange(uiAction(async (val) => {
             s.readingTheme.glassMode = val as GlassMode;
             await this.plugin.saveSettings();
             this.plugin.applyReadingTheme();
             this.plugin.refreshOpenViews();
             this.display();
-          })
+          }))
       );
 
     if (currentGlassMode === "window-mica" || currentGlassMode === "window-acrylic") {
@@ -1372,13 +1372,13 @@ export class VaultPilotSettingTab extends PluginSettingTab {
         .setName("启用背景图片")
         .setDesc("开启后将上方封面配图同步铺设为 Obsidian 全局背景；关闭后仅保留柔和极光渐变，不影响 Hero 封面")
         .addToggle((t) =>
-          t.setValue(bgImageEnabled).onChange(async (val) => {
+          t.setValue(bgImageEnabled).onChange(uiAction(async (val) => {
             s.readingTheme.glassBackdrop = val ? "hero" : "aurora";
             await this.plugin.saveSettings();
             this.plugin.applyReadingTheme();
             this.plugin.refreshOpenViews();
             this.display();
-          })
+          }))
         );
 
       if (bgImageEnabled) {
@@ -1391,14 +1391,14 @@ export class VaultPilotSettingTab extends PluginSettingTab {
               .setLimits(0, 40, 2)
               .setValue(wpBlurVal)
               .setDynamicTooltip()
-              .onChange(async (val) => {
+              .onChange(uiAction(async (val) => {
                 s.readingTheme.wallpaperBlurPx = val;
                 wpBlurSetting.setDesc(
                   `当前：${val}px（0px 为高清原图壁纸，4–10px 为柔和清晰壁纸，20px+ 为氛围晕染）`
                 );
                 await this.plugin.saveSettings();
                 this.plugin.applyReadingTheme();
-              })
+              }))
           );
 
         const wpOpacityVal = s.readingTheme.wallpaperOpacity ?? 0.68;
@@ -1410,7 +1410,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
               .setLimits(0.15, 1.0, 0.05)
               .setValue(wpOpacityVal)
               .setDynamicTooltip()
-              .onChange(async (val) => {
+              .onChange(uiAction(async (val) => {
                 const rounded = Number(val.toFixed(2));
                 s.readingTheme.wallpaperOpacity = rounded;
                 wpOpacitySetting.setDesc(
@@ -1418,7 +1418,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
                 );
                 await this.plugin.saveSettings();
                 this.plugin.applyReadingTheme();
-              })
+              }))
           );
 
         const wpBrightVal = s.readingTheme.wallpaperBrightness ?? 1.0;
@@ -1430,7 +1430,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
               .setLimits(0.4, 1.35, 0.05)
               .setValue(wpBrightVal)
               .setDynamicTooltip()
-              .onChange(async (val) => {
+              .onChange(uiAction(async (val) => {
                 const rounded = Number(val.toFixed(2));
                 s.readingTheme.wallpaperBrightness = rounded;
                 wpBrightSetting.setDesc(
@@ -1438,7 +1438,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
                 );
                 await this.plugin.saveSettings();
                 this.plugin.applyReadingTheme();
-              })
+              }))
           );
 
         const wpSatVal = s.readingTheme.wallpaperSaturation ?? 1.18;
@@ -1450,13 +1450,13 @@ export class VaultPilotSettingTab extends PluginSettingTab {
               .setLimits(0.6, 1.6, 0.05)
               .setValue(wpSatVal)
               .setDynamicTooltip()
-              .onChange(async (val) => {
+              .onChange(uiAction(async (val) => {
                 const rounded = Number(val.toFixed(2));
                 s.readingTheme.wallpaperSaturation = rounded;
                 wpSatSetting.setDesc(`当前：${Math.round(rounded * 100)}%`);
                 await this.plugin.saveSettings();
                 this.plugin.applyReadingTheme();
-              })
+              }))
           );
 
         new Setting(readBody)
@@ -1470,11 +1470,11 @@ export class VaultPilotSettingTab extends PluginSettingTab {
               .addOption("left", "靠左（Left）")
               .addOption("right", "靠右（Right）")
               .setValue(s.readingTheme.wallpaperPosition ?? "center")
-              .onChange(async (val) => {
+              .onChange(uiAction(async (val) => {
                 s.readingTheme.wallpaperPosition = val as WallpaperPositionPreset;
                 await this.plugin.saveSettings();
                 this.plugin.applyReadingTheme();
-              })
+              }))
           );
       }
     }
@@ -1489,13 +1489,13 @@ export class VaultPilotSettingTab extends PluginSettingTab {
             .setLimits(0.55, 0.94, 0.01)
             .setValue(opacityVal)
             .setDynamicTooltip()
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               const rounded = Number(val.toFixed(2));
               s.readingTheme.glassOpacity = rounded;
               opacitySetting.setDesc(`当前：${Math.round(rounded * 100)}%（越低越通透，越高文字越锐利）`);
               await this.plugin.saveSettings();
               this.plugin.applyReadingTheme();
-            })
+            }))
         );
 
       const blurVal = typeof s.readingTheme.glassBlurPx === "number" ? s.readingTheme.glassBlurPx : 18;
@@ -1507,12 +1507,12 @@ export class VaultPilotSettingTab extends PluginSettingTab {
             .setLimits(6, 30, 2)
             .setValue(blurVal)
             .setDynamicTooltip()
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.readingTheme.glassBlurPx = val;
               blurSetting.setDesc(`当前：${val}px（控制前景玻璃面板的柔化程度）`);
               await this.plugin.saveSettings();
               this.plugin.applyReadingTheme();
-            })
+            }))
         );
     }
 
@@ -1526,12 +1526,12 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       .setName("启用全局阅读与实时预览排版增强（推荐）")
       .setDesc("暖纸阅读底色、杂志级标题层级、圆角相框插图、陶土行内代码、精致 Callout 与表格细节")
       .addToggle((t) =>
-        t.setValue(s.readingTheme.enabled).onChange(async (val) => {
+        t.setValue(s.readingTheme.enabled).onChange(uiAction(async (val) => {
           s.readingTheme.enabled = val;
           await this.plugin.saveSettings();
           this.plugin.applyReadingTheme();
           this.display();
-        })
+        }))
       );
 
     new Setting(readBody)
@@ -1543,34 +1543,34 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           .addOption("serif", "优雅衬线（思源宋体 / Georgia）")
           .addOption("wenkai", "温暖书卷体（霞鹜文楷 / 楷体）")
           .setValue(s.readingTheme.fontPreset ?? "sans")
-          .onChange(async (val) => {
+          .onChange(uiAction(async (val) => {
             s.readingTheme.fontPreset = val as ReadingFontPreset;
             await this.plugin.saveSettings();
             this.plugin.applyReadingTheme();
-          })
+          }))
       );
 
     new Setting(readBody)
       .setName("顶部阅读进度细条（2px Top Progress Bar）")
       .setDesc("在当前 Markdown 笔记顶部边缘显示极细阅读进度线，随滚动丝滑推进")
       .addToggle((t) =>
-        t.setValue(s.readingTheme.topProgressBar ?? true).onChange(async (val) => {
+        t.setValue(s.readingTheme.topProgressBar ?? true).onChange(uiAction(async (val) => {
           s.readingTheme.topProgressBar = val;
           await this.plugin.saveSettings();
           this.plugin.applyReadingTheme();
           this.plugin.syncRuntimeModules();
-        })
+        }))
       );
 
     new Setting(readBody)
       .setName("显示笔记属性（Properties）")
       .setDesc("在 Markdown 笔记正文顶部显示或隐藏 Frontmatter 笔记属性卡片（不影响侧边栏属性面板）")
       .addToggle((t) =>
-        t.setValue(s.readingTheme.showProperties ?? true).onChange(async (val) => {
+        t.setValue(s.readingTheme.showProperties ?? true).onChange(uiAction(async (val) => {
           s.readingTheme.showProperties = val;
           await this.plugin.saveSettings();
           this.plugin.applyReadingTheme();
-        })
+        }))
       );
 
     new Setting(readBody)
@@ -1582,11 +1582,11 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           .addOption("wide", "宽松宽屏（1680px）")
           .addOption("centered", "居中专注（1180px）")
           .setValue(s.workbenchWidth ?? "fluid")
-          .onChange(async (val) => {
+          .onChange(uiAction(async (val) => {
             s.workbenchWidth = val as WorkbenchWidthPreset;
             await this.plugin.saveSettings();
             this.plugin.refreshOpenViews();
-          })
+          }))
       );
 
     new Setting(readBody)
@@ -1598,12 +1598,12 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           .addOption("wide", "宽幅（1080px · 推荐）")
           .addOption("full", "全宽（100%）")
           .setValue(s.readingTheme.width)
-          .onChange(async (val) => {
+          .onChange(uiAction(async (val) => {
             s.readingTheme.width = val as ReadingWidthPreset;
             await this.plugin.saveSettings();
             this.plugin.applyReadingTheme();
             this.display();
-          })
+          }))
       );
 
     const fontSetting = new Setting(readBody)
@@ -1614,12 +1614,12 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           .setLimits(13, 22, 0.5)
           .setValue(s.readingTheme.fontSizePx)
           .setDynamicTooltip()
-          .onChange(async (val) => {
+          .onChange(uiAction(async (val) => {
             s.readingTheme.fontSizePx = val;
             fontSetting.setDesc(`当前：${val}px`);
             await this.plugin.saveSettings();
             this.plugin.applyReadingTheme();
-          })
+          }))
       );
 
     const lhSetting = new Setting(readBody)
@@ -1630,12 +1630,12 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           .setLimits(1.4, 2.1, 0.04)
           .setValue(s.readingTheme.lineHeight)
           .setDynamicTooltip()
-          .onChange(async (val) => {
+          .onChange(uiAction(async (val) => {
             s.readingTheme.lineHeight = Number(val.toFixed(2));
             lhSetting.setDesc(`当前：${s.readingTheme.lineHeight}`);
             await this.plugin.saveSettings();
             this.plugin.applyReadingTheme();
-          })
+          }))
       );
 
     void TFile;
@@ -1656,57 +1656,57 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       .setName("启动时自动打开工作台主页")
       .setDesc("打开 Obsidian 时自动展示 VaultPilot 知识脉冲工作台")
       .addToggle((t) =>
-        t.setValue(s.openOnStartup).onChange(async (val) => {
+        t.setValue(s.openOnStartup).onChange(uiAction(async (val) => {
           s.openOnStartup = val;
           await this.plugin.saveSettings();
-        })
+        }))
       );
 
     new Setting(modBody)
       .setName("长文右侧 MiniMap 缩略导图（MiniMap）")
       .setDesc("在 Markdown 右侧边缘绘制全文语义缩略图与可视区高亮框，支持点击/拖拽定位与章节预览（窄分屏自动隐匿）")
       .addToggle((t) =>
-        t.setValue(s.modules.readingRail).onChange(async (val) => {
+        t.setValue(s.modules.readingRail).onChange(uiAction(async (val) => {
           s.modules.readingRail = val;
           await this.plugin.saveSettings();
           this.plugin.syncRuntimeModules();
           this.display();
-        })
+        }))
       );
 
     new Setting(modBody)
       .setName("生成式极简新标签页（New Tab Stage）")
       .setDesc("空白新标签页展示双主题 ASCII 光影、极简 4 项入口与像素地平线，减少误建未命名笔记")
       .addToggle((t) =>
-        t.setValue(s.modules.newTabLauncher).onChange(async (val) => {
+        t.setValue(s.modules.newTabLauncher).onChange(uiAction(async (val) => {
           s.modules.newTabLauncher = val;
           await this.plugin.saveSettings();
           this.plugin.syncRuntimeModules();
           this.display();
-        })
+        }))
       );
 
     new Setting(modBody)
       .setName("数据驱动像素山海页脚（Pixel Mountain Footer）")
       .setDesc("在工作台底部呈现近 85 天贡献山脊与专注帆船进度，并提供「换画风」与快捷入口")
       .addToggle((t) =>
-        t.setValue(s.modules.pixelFooter !== false).onChange(async (val) => {
+        t.setValue(s.modules.pixelFooter !== false).onChange(uiAction(async (val) => {
           s.modules.pixelFooter = val;
           await this.plugin.saveSettings();
           this.plugin.refreshOpenViews();
           this.display();
-        })
+        }))
       );
 
     new Setting(modBody)
       .setName("专注计时自动进入清爽沉浸模式")
       .setDesc("开始 25 分钟番茄专注时自动折叠左右侧栏，结束时自动恢复原布局")
       .addToggle((t) =>
-        t.setValue(s.modules.zenOnFocus).onChange(async (val) => {
+        t.setValue(s.modules.zenOnFocus).onChange(uiAction(async (val) => {
           s.modules.zenOnFocus = val;
           await this.plugin.saveSettings();
           this.display();
-        })
+        }))
       );
 
     // =========================================================================
@@ -1726,20 +1726,20 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       .setName("默认以悬浮小窗打开语音转写（推荐）")
       .setDesc("开启后不打断当前阅读或写作标签页，直接在界面内呼出可拖拽悬浮录音小窗")
       .addToggle((t) =>
-        t.setValue(s.asr.floatingMode ?? true).onChange(async (val) => {
+        t.setValue(s.asr.floatingMode ?? true).onChange(uiAction(async (val) => {
           s.asr.floatingMode = val;
           await this.plugin.saveSettings();
-        })
+        }))
       );
 
     new Setting(asrBody)
       .setName("录音完成后自动 AI 去口语整理")
       .setDesc("使用当前主力 AI 引擎自动清理口语赘词并整理标点分段")
       .addToggle((t) =>
-        t.setValue(s.asr.autoAiPolish ?? false).onChange(async (val) => {
+        t.setValue(s.asr.autoAiPolish ?? false).onChange(uiAction(async (val) => {
           s.asr.autoAiPolish = val;
           await this.plugin.saveSettings();
-        })
+        }))
       );
 
     new Setting(asrBody)
@@ -1750,11 +1750,11 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           .addOption("web-speech", "Web Speech 实时语音识别")
           .addOption("whisper-api", "Whisper 兼容 API（高精度录音转文字）")
           .setValue(s.asr.engine)
-          .onChange(async (val) => {
+          .onChange(uiAction(async (val) => {
             s.asr.engine = val as "web-speech" | "whisper-api";
             await this.plugin.saveSettings();
             this.display();
-          })
+          }))
       );
 
     new Setting(asrBody)
@@ -1764,10 +1764,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
         t
           .setPlaceholder("zh-CN")
           .setValue(s.asr.language)
-          .onChange(async (val) => {
+          .onChange(uiAction(async (val) => {
             s.asr.language = val.trim() || "zh-CN";
             await this.plugin.saveSettings();
-          })
+          }))
       );
 
     if (s.asr.engine === "whisper-api") {
@@ -1785,14 +1785,14 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           attr: { title: `${wp.baseUrl} · ${wp.defaultModel}` },
         });
         pill.createSpan({ text: wp.label });
-        pill.addEventListener("click", async () => {
+        pill.addEventListener("click", uiAction(async () => {
           s.asr.whisperPreset = wp.id;
           s.asr.whisperBaseUrl = wp.baseUrl;
           s.asr.whisperModel = wp.defaultModel;
           await this.plugin.saveSettings();
           new Notice(`已应用 Whisper 预设：${wp.label}`);
           this.display();
-        });
+        }));
       }
 
       new Setting(asrBody)
@@ -1802,11 +1802,11 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           t
             .setPlaceholder("https://api.openai.com/v1")
             .setValue(s.asr.whisperBaseUrl)
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.asr.whisperBaseUrl = val.trim();
               s.asr.whisperPreset = "custom";
               await this.plugin.saveSettings();
-            })
+            }))
         );
 
       this.addSecretKeySetting(
@@ -1828,10 +1828,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           t
             .setPlaceholder("whisper-1")
             .setValue(s.asr.whisperModel)
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               s.asr.whisperModel = val.trim() || "whisper-1";
               await this.plugin.saveSettings();
-            })
+            }))
         );
     }
 
@@ -1857,14 +1857,14 @@ export class VaultPilotSettingTab extends PluginSettingTab {
         t
           .setPlaceholder("00-凭证保险箱")
           .setValue(s.secretVaultFolder || "00-凭证保险箱")
-          .onChange(async (val) => {
+          .onChange(uiAction(async (val) => {
             s.secretVaultFolder = val.trim() || "00-凭证保险箱";
             await this.plugin.saveSettings();
             if (patternCodeEl) {
               patternCodeEl.setText(this.plugin.secretVaultService.getRemotelySaveIgnorePattern());
             }
             this.plugin.refreshOpenViews();
-          })
+          }))
       );
 
     const vaultActionRow = guardBody.createDiv({ cls: "vp-ai-test-row" });
@@ -1878,7 +1878,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
     setIcon(openVaultIc, "lock");
     openVaultBtn.createSpan({ text: "打开凭证保险箱" });
     openVaultBtn.addEventListener("click", () => {
-      this.plugin.openSecretVault();
+      uiAction(() => this.plugin.openSecretVault())();
     });
 
     const copyIgnoreBtn = vaultActions.createEl("button", {
@@ -1888,11 +1888,11 @@ export class VaultPilotSettingTab extends PluginSettingTab {
     const copyIgnoreIc = copyIgnoreBtn.createSpan({ cls: "vp-svg-icon vp-accent-icon" });
     setIcon(copyIgnoreIc, "copy");
     copyIgnoreBtn.createSpan({ text: "复制 Remotely Save 忽略正则" });
-    copyIgnoreBtn.addEventListener("click", async () => {
+    copyIgnoreBtn.addEventListener("click", uiAction(async () => {
       const pattern = this.plugin.secretVaultService.getRemotelySaveIgnorePattern();
       await navigator.clipboard.writeText(pattern);
       new Notice(`已复制 Remotely Save 忽略正则：${pattern}`);
-    });
+    }));
 
     const vaultPatternHint = vaultActionRow.createDiv({ cls: "vp-ai-test-result" });
     const patternPreview = this.plugin.secretVaultService.getRemotelySaveIgnorePattern();
@@ -1915,10 +1915,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
         .setName(name)
         .setDesc(desc)
         .addText((t) =>
-          t.setValue(s[key]).onChange(async (val) => {
+          t.setValue(s[key]).onChange(uiAction(async (val) => {
             s[key] = val.trim();
             await this.plugin.saveSettings();
-          })
+          }))
         );
     };
 
@@ -1934,49 +1934,49 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       .setName("今日日记自动滚存昨日未完成任务")
       .setDesc("创建今日日记时，自动把昨日未勾选任务带入「今日任务」")
       .addToggle((t) =>
-        t.setValue(s.dailyNoteRollover).onChange(async (val) => {
+        t.setValue(s.dailyNoteRollover).onChange(uiAction(async (val) => {
           s.dailyNoteRollover = val;
           await this.plugin.saveSettings();
-        })
+        }))
       );
 
     new Setting(guardBody)
       .setName("任务雷达忽略/归档路径（每行一个）")
       .setDesc("这些目录下的复选框将自动折叠为历史任务，不干扰今日专注")
       .addTextArea((t) =>
-        t.setValue(s.taskIgnorePaths.join("\n")).onChange(async (val) => {
+        t.setValue(s.taskIgnorePaths.join("\n")).onChange(uiAction(async (val) => {
           s.taskIgnorePaths = val
             .split(/\r?\n/)
             .map((line) => line.trim())
             .filter(Boolean);
           await this.plugin.saveSettings();
-        })
+        }))
       );
 
     new Setting(guardBody)
       .setName("陈旧任务自动折叠天数")
       .setDesc("普通笔记超过指定天数未编辑，其中任务折叠至历史区（备忘/TODOS/日常不受限）")
       .addText((t) =>
-        t.setValue(String(s.taskStaleDays)).onChange(async (val) => {
+        t.setValue(String(s.taskStaleDays)).onChange(uiAction(async (val) => {
           const n = parseInt(val, 10);
           if (!isNaN(n) && n >= 7) {
             s.taskStaleDays = n;
             await this.plugin.saveSettings();
           }
-        })
+        }))
       );
 
     new Setting(guardBody)
       .setName("受保护品牌/关键资产（每行一个文件名）")
       .setDesc("清理未引用附件时永远跳过这些核心文件")
       .addTextArea((t) =>
-        t.setValue(s.protectedAssets.join("\n")).onChange(async (val) => {
+        t.setValue(s.protectedAssets.join("\n")).onChange(uiAction(async (val) => {
           s.protectedAssets = val
             .split(/\r?\n/)
             .map((line) => line.trim())
             .filter(Boolean);
           await this.plugin.saveSettings();
-        })
+        }))
       );
 
     // =========================================================================
@@ -1998,21 +1998,21 @@ export class VaultPilotSettingTab extends PluginSettingTab {
         b
           .setButtonText("同步 AGENTS.md")
           .setCta()
-          .onClick(() => this.plugin.bootstrapService.generateAgentsMd())
+          .onClick(uiAction(() => this.plugin.bootstrapService.generateAgentsMd()))
       );
 
     new Setting(initBody)
       .setName("导出可读版《管理规范.md》")
       .setDesc("将当前所有目录角色、捕捉路由与过滤规则导出到 _workbench/管理规范.md")
       .addButton((b) =>
-        b.setButtonText("立即导出").onClick(() => this.plugin.bootstrapService.exportGovernanceRulesDoc())
+        b.setButtonText("立即导出").onClick(uiAction(() => this.plugin.bootstrapService.exportGovernanceRulesDoc()))
       );
 
     new Setting(initBody)
       .setName("生成实用 .base 数据库视图")
       .setDesc("在 _workbench/ 下生成 Mason Builds 选题库与工作项目总览 .base 文件")
       .addButton((b) =>
-        b.setButtonText("生成 .base").onClick(() => this.plugin.bootstrapService.createStarterBases())
+        b.setButtonText("生成 .base").onClick(uiAction(() => this.plugin.bootstrapService.createStarterBases()))
       );
 
     // =========================================================================
@@ -2044,10 +2044,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       .setName("启动时自动连接")
       .setDesc("Obsidian 启动后自动登录并开始长轮询接收微信消息")
       .addToggle((t) =>
-        t.setValue(wx.enabled).onChange(async (val) => {
+        t.setValue(wx.enabled).onChange(uiAction(async (val) => {
           wx.enabled = val;
           await this.plugin.saveSettings();
-        })
+        }))
       );
 
     const botSetting = new Setting(wxBody)
@@ -2070,10 +2070,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           b
             .setButtonText("立即连接")
             .setCta()
-            .onClick(async () => {
+            .onClick(uiAction(async () => {
               await wxSvc.connect();
               this.display();
-            })
+            }))
         );
       }
       botSetting
@@ -2084,10 +2084,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           b
             .setButtonText("退出登录")
             .setWarning()
-            .onClick(async () => {
+            .onClick(uiAction(async () => {
               await wxSvc.logout();
               this.display();
-            })
+            }))
         );
     } else {
       botSetting.addButton((b) =>
@@ -2098,7 +2098,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       );
     }
     botSetting.addButton((b) =>
-      b.setButtonText("打开控制面板").onClick(() => void this.plugin.openWXLinkView())
+      b.setButtonText("打开控制面板").onClick(uiAction(() => this.plugin.openWXLinkView()))
     );
 
     if (wxHasToken) {
@@ -2115,7 +2115,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           b
             .setButtonText("发送测试")
             .setCta()
-            .onClick(async () => {
+            .onClick(uiAction(async () => {
               const text = (testInput?.getValue() ?? "").trim();
               if (!text) {
                 new Notice("内容为空，没有可发送的消息");
@@ -2137,7 +2137,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
               } finally {
                 b.setDisabled(false);
               }
-            })
+            }))
         );
     }
 
@@ -2145,21 +2145,21 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       .setName("自动保存消息")
       .setDesc("开启后自动保存微信发来的消息、附件与文章；关闭后仅轮询不落库")
       .addToggle((t) =>
-        t.setValue(wx.autoImport).onChange(async (val) => {
+        t.setValue(wx.autoImport).onChange(uiAction(async (val) => {
           wx.autoImport = val;
           await this.plugin.saveSettings();
-        })
+        }))
       );
 
     new Setting(wxBody)
       .setName("每日对话记录")
       .setDesc("将收到和发出的消息记录到按日期命名的对话笔记（YYYY-MM-DD.md）")
       .addToggle((t) =>
-        t.setValue(wx.dailyNotes).onChange(async (val) => {
+        t.setValue(wx.dailyNotes).onChange(uiAction(async (val) => {
           wx.dailyNotes = val;
           await this.plugin.saveSettings();
           wxSvc.refreshAgentGuide();
-        })
+        }))
       );
 
     new Setting(wxBody)
@@ -2169,7 +2169,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
         t
           .setPlaceholder(DEFAULT_WXLINK_SETTINGS.singleNoteMarker)
           .setValue(wx.singleNoteMarker)
-          .onChange(async (val) => {
+          .onChange(uiAction(async (val) => {
             if (!isValidSingleNoteMarker(val)) {
               new Notice("触发词必须是非空的单行文字");
               return;
@@ -2177,18 +2177,18 @@ export class VaultPilotSettingTab extends PluginSettingTab {
             wx.singleNoteMarker = val.trim();
             await this.plugin.saveSettings();
             wxSvc.refreshAgentGuide();
-          })
+          }))
       );
 
     new Setting(wxBody)
       .setName("抓取文章信息")
       .setDesc("自动抓取消息中公众号/网页链接的正文、公式(LaTeX)、表格与图片并生成文章笔记")
       .addToggle((t) =>
-        t.setValue(wx.fetchArticles).onChange(async (val) => {
+        t.setValue(wx.fetchArticles).onChange(uiAction(async (val) => {
           wx.fetchArticles = val;
           await this.plugin.saveSettings();
           this.display();
-        })
+        }))
       );
 
     if (wx.fetchArticles) {
@@ -2200,10 +2200,10 @@ export class VaultPilotSettingTab extends PluginSettingTab {
             .addOption("all", "抓取网页，另存为文章")
             .addOption("linkOnly", "文字+链接混发时只保存原文")
             .setValue(wx.linkFetchScope)
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               wx.linkFetchScope = val as WXLinkFetchScope;
               await this.plugin.saveSettings();
-            })
+            }))
         );
     }
 
@@ -2211,30 +2211,30 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       .setName("按公众号分目录")
       .setDesc("文章笔记存入以公众号命名的子目录，配图存入其下的 assets 子目录")
       .addToggle((t) =>
-        t.setValue(wx.groupArticlesByAccount).onChange(async (val) => {
+        t.setValue(wx.groupArticlesByAccount).onChange(uiAction(async (val) => {
           wx.groupArticlesByAccount = val;
           await this.plugin.saveSettings();
-        })
+        }))
       );
 
     new Setting(wxBody)
       .setName("来消息时通知")
       .setDesc("收到微信消息时弹出 Obsidian 通知")
       .addToggle((t) =>
-        t.setValue(wx.notifyOnMessage).onChange(async (val) => {
+        t.setValue(wx.notifyOnMessage).onChange(uiAction(async (val) => {
           wx.notifyOnMessage = val;
           await this.plugin.saveSettings();
-        })
+        }))
       );
 
     new Setting(wxBody)
       .setName("总是回复保存回执")
       .setDesc("消息入库后自动在微信端回复保存路径（消息密集时可能触发限流）")
       .addToggle((t) =>
-        t.setValue(wx.autoReply).onChange(async (val) => {
+        t.setValue(wx.autoReply).onChange(uiAction(async (val) => {
           wx.autoReply = val;
           await this.plugin.saveSettings();
-        })
+        }))
       );
 
     const addWxPathSetting = (
@@ -2249,12 +2249,12 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           t
             .setPlaceholder(DEFAULT_WXLINK_SETTINGS[key])
             .setValue(wx[key])
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               const cleaned = normalizePath(val.trim() || DEFAULT_WXLINK_SETTINGS[key]);
               wx[key] = cleaned;
               await this.plugin.saveSettings();
               await wxSvc.ensureFolders();
-            })
+            }))
         );
     };
 
@@ -2272,18 +2272,18 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       .setName("发送成功后删除发件箱原文件")
       .setDesc("默认开启；关闭后保留原文件且未修改前不会重复发送")
       .addToggle((t) =>
-        t.setValue(wx.deleteOutboxAfterSend).onChange(async (val) => {
+        t.setValue(wx.deleteOutboxAfterSend).onChange(uiAction(async (val) => {
           wx.deleteOutboxAfterSend = val;
           await this.plugin.saveSettings();
           wxSvc.refreshAgentGuide();
-        })
+        }))
       );
 
     new Setting(wxBody)
       .setName("Agent 发件协议（Agent.md）")
       .setDesc(`由插件自动维护于 ${wx.inboxFolder}/Agent.md，供 Claude / Codex / Lume 读取`)
       .addButton((b) =>
-        b.setButtonText("打开 Agent.md").onClick(() => void wxSvc.openAgentGuide())
+        b.setButtonText("打开 Agent.md").onClick(uiAction(() => wxSvc.openAgentGuide()))
       );
 
     new Setting(wxBody)
@@ -2296,11 +2296,11 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           .addOption("tw", "中文（繁體）")
           .addOption("en", "English")
           .setValue(wx.language)
-          .onChange(async (val) => {
+          .onChange(uiAction(async (val) => {
             wx.language = val as WXLinkLanguage;
             await this.plugin.saveSettings();
             wxSvc.applyLanguage(wx.language);
-          })
+          }))
       );
 
     // 微信调用 Agent 问答子区
@@ -2313,12 +2313,12 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       .setName("启用微信 Agent 问答")
       .setDesc("在微信向机器人提问或发 /todo，直接调用 VaultPilot 配置的 AI 引擎整理知识库与待办并回复")
       .addToggle((t) =>
-        t.setValue(wx.agent.enabled).onChange(async (val) => {
+        t.setValue(wx.agent.enabled).onChange(uiAction(async (val) => {
           wx.agent.enabled = val;
           await this.plugin.saveSettings();
           wxSvc.emitStateChange();
           this.display();
-        })
+        }))
       );
 
     if (wx.agent.enabled) {
@@ -2330,12 +2330,12 @@ export class VaultPilotSettingTab extends PluginSettingTab {
             .addOption("prefix", "前缀触发（推荐：? / @ai / /ai）")
             .addOption("all", "自由对话（所有普通文字）")
             .setValue(wx.agent.triggerMode)
-            .onChange(async (val) => {
+            .onChange(uiAction(async (val) => {
               wx.agent.triggerMode = val as WXLinkAgentTriggerMode;
               await this.plugin.saveSettings();
               wxSvc.emitStateChange();
               this.display();
-            })
+            }))
         );
 
       if (wx.agent.triggerMode === "prefix") {
@@ -2346,7 +2346,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
             t
               .setPlaceholder(DEFAULT_WXLINK_AGENT_SETTINGS.triggerPrefixes.join(", "))
               .setValue(wx.agent.triggerPrefixes.join(", "))
-              .onChange(async (val) => {
+              .onChange(uiAction(async (val) => {
                 const list = val
                   .split(/[,，]/)
                   .map((x) => x.trim())
@@ -2355,7 +2355,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
                   list.length > 0 ? list : [...DEFAULT_WXLINK_AGENT_SETTINGS.triggerPrefixes];
                 await this.plugin.saveSettings();
                 wxSvc.emitStateChange();
-              })
+              }))
           );
       }
 
@@ -2370,60 +2370,60 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           for (const opt of ALL_BACKEND_OPTIONS) {
             d.addOption(opt.id, opt.label);
           }
-          return d.setValue(wx.agent.backend).onChange(async (val) => {
+          return d.setValue(wx.agent.backend).onChange(uiAction(async (val) => {
             wx.agent.backend = val as "inherit" | AIBackendType;
             await this.plugin.saveSettings();
             wxSvc.emitStateChange();
-          });
+          }));
         });
 
       new Setting(wxBody)
         .setName("启用快捷指令（/todo · /digest · /search · t: · m:）")
         .setDesc("支持 /todo 整理今日待办、/digest 汇总今日脉搏、/search 搜笔记、t:/m: 快速落库、/clear 清空记忆")
         .addToggle((t) =>
-          t.setValue(wx.agent.allowQuickCommands).onChange(async (val) => {
+          t.setValue(wx.agent.allowQuickCommands).onChange(uiAction(async (val) => {
             wx.agent.allowQuickCommands = val;
             await this.plugin.saveSettings();
-          })
+          }))
         );
 
       new Setting(wxBody)
         .setName("多轮上下文记忆轮数")
         .setDesc("保留最近 N 轮微信对话用于追问（0–10，超过 20 分钟自动过期）")
         .addText((t) =>
-          t.setValue(String(wx.agent.contextWindowTurns)).onChange(async (val) => {
+          t.setValue(String(wx.agent.contextWindowTurns)).onChange(uiAction(async (val) => {
             const n = parseInt(val, 10);
             if (!isNaN(n)) {
               wx.agent.contextWindowTurns = Math.min(10, Math.max(0, n));
               await this.plugin.saveSettings();
             }
-          })
+          }))
         );
 
       new Setting(wxBody)
         .setName("回复字数建议上限")
         .setDesc("引导 Agent 将回复精简控制在手机易读范围内（300–3600 字）")
         .addText((t) =>
-          t.setValue(String(wx.agent.maxReplyChars)).onChange(async (val) => {
+          t.setValue(String(wx.agent.maxReplyChars)).onChange(uiAction(async (val) => {
             const n = parseInt(val, 10);
             if (!isNaN(n)) {
               wx.agent.maxReplyChars = Math.min(3600, Math.max(300, n));
               await this.plugin.saveSettings();
             }
-          })
+          }))
         );
 
       new Setting(wxBody)
         .setName("单次 Agent 调用超时（秒）")
         .setDesc("CLI 或大模型思考超时上限（15–300 秒）")
         .addText((t) =>
-          t.setValue(String(wx.agent.timeoutSec)).onChange(async (val) => {
+          t.setValue(String(wx.agent.timeoutSec)).onChange(uiAction(async (val) => {
             const n = parseInt(val, 10);
             if (!isNaN(n)) {
               wx.agent.timeoutSec = Math.min(300, Math.max(15, n));
               await this.plugin.saveSettings();
             }
-          })
+          }))
         );
     }
 
@@ -2446,7 +2446,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           .setButtonText("打开 RSS 阅读器")
           .setCta()
           .onClick(() => {
-            void this.plugin.openRssView();
+            uiAction(() => this.plugin.openRssView())();
           })
       )
       .addButton((b) =>
@@ -2456,7 +2456,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       )
       .addButton((b) =>
         b.setButtonText("打开配置文件").onClick(() => {
-          void this.plugin.rssService.createOrOpenConfigFile(false);
+          uiAction(() => this.plugin.rssService.createOrOpenConfigFile(false))();
         })
       );
 
@@ -2467,21 +2467,21 @@ export class VaultPilotSettingTab extends PluginSettingTab {
         t
           .setPlaceholder("RSS订阅源.md")
           .setValue(rss.configFilePath)
-          .onChange(async (val) => {
+          .onChange(uiAction(async (val) => {
             rss.configFilePath = val.trim() || "RSS订阅源.md";
             await this.plugin.saveSettings();
-          })
+          }))
       );
 
     new Setting(rssBody)
       .setName("优先显示中文标题")
       .setDesc("对于自带双语标题的订阅源，在列表和卡片中优先展示中文标题（悬停仍可查看原标题）")
       .addToggle((t) =>
-        t.setValue(rss.preferZhTitle !== false).onChange(async (val) => {
+        t.setValue(rss.preferZhTitle !== false).onChange(uiAction(async (val) => {
           rss.preferZhTitle = val;
           await this.plugin.saveSettings();
           this.plugin.refreshOpenViews();
-        })
+        }))
       );
 
     new Setting(rssBody)
@@ -2491,63 +2491,63 @@ export class VaultPilotSettingTab extends PluginSettingTab {
         t
           .setPlaceholder("https://rss.qiaomu.ai")
           .setValue(rss.curatedApiOrigin || "https://rss.qiaomu.ai")
-          .onChange(async (val) => {
+          .onChange(uiAction(async (val) => {
             const clean = val.trim().replace(/\/+$/, "");
             rss.curatedApiOrigin = clean || "https://rss.qiaomu.ai";
             await this.plugin.saveSettings();
-          })
+          }))
       );
 
     new Setting(rssBody)
       .setName("默认缓存周期（分钟）")
       .setDesc("单分组未显式配置 cache 时的默认冷却时间（5–1440 分钟，默认 120）")
       .addText((t) =>
-        t.setValue(String(rss.defaultCacheMinutes)).onChange(async (val) => {
+        t.setValue(String(rss.defaultCacheMinutes)).onChange(uiAction(async (val) => {
           const n = parseInt(val, 10);
           if (!isNaN(n)) {
             rss.defaultCacheMinutes = Math.min(1440, Math.max(5, n));
             await this.plugin.saveSettings();
           }
-        })
+        }))
       );
 
     new Setting(rssBody)
       .setName("默认折叠条数（collapse-after）")
       .setDesc("看板模式每个分组默认展示的条目数（1–50，默认 5）")
       .addText((t) =>
-        t.setValue(String(rss.defaultCollapseAfter)).onChange(async (val) => {
+        t.setValue(String(rss.defaultCollapseAfter)).onChange(uiAction(async (val) => {
           const n = parseInt(val, 10);
           if (!isNaN(n)) {
             rss.defaultCollapseAfter = Math.min(50, Math.max(1, n));
             await this.plugin.saveSettings();
           }
-        })
+        }))
       );
 
     new Setting(rssBody)
       .setName("抓取并发数")
       .setDesc("同时拉取订阅源的最大请求并发（1–20，默认 6）")
       .addText((t) =>
-        t.setValue(String(rss.concurrency)).onChange(async (val) => {
+        t.setValue(String(rss.concurrency)).onChange(uiAction(async (val) => {
           const n = parseInt(val, 10);
           if (!isNaN(n)) {
             rss.concurrency = Math.min(20, Math.max(1, n));
             await this.plugin.saveSettings();
           }
-        })
+        }))
       );
 
     new Setting(rssBody)
       .setName("单源请求超时（秒）")
       .setDesc("超过该时间未响应则判定该源拉取失败并进入退避重试（3–30 秒，默认 8）")
       .addText((t) =>
-        t.setValue(String(rss.requestTimeoutSec)).onChange(async (val) => {
+        t.setValue(String(rss.requestTimeoutSec)).onChange(uiAction(async (val) => {
           const n = parseInt(val, 10);
           if (!isNaN(n)) {
             rss.requestTimeoutSec = Math.min(30, Math.max(3, n));
             await this.plugin.saveSettings();
           }
-        })
+        }))
       );
 
     new Setting(rssBody)
@@ -2558,7 +2558,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           .setButtonText("清空本地 RSS 缓存")
           .setWarning()
           .onClick(() => {
-            void this.plugin.rssService.clearCache();
+            uiAction(() => this.plugin.rssService.clearCache())();
           })
       );
   }

@@ -1,3 +1,4 @@
+import { uiAction } from "./utils/uiAction";
 import { debounce, FileSystemAdapter, normalizePath, Notice, Platform, Plugin, setIcon, TFile, WorkspaceLeaf } from "obsidian";
 import { DEFAULT_RSS_SETTINGS, DEFAULT_SETTINGS, DEFAULT_WXLINK_AGENT_SETTINGS, DEFAULT_WXLINK_SETTINGS, THEME_RECIPES } from "./settings/defaults";
 import {
@@ -138,6 +139,7 @@ export default class VaultPilotPlugin extends Plugin {
   private addedTranslucentClass = false;
   private pendingV2MigrationSave = false;
   private wxlinkInitPromise: Promise<void> | null = null;
+  private unloaded = false;
   private deferredStartupTimers: number[] = [];
 
   async onload(): Promise<void> {
@@ -228,26 +230,26 @@ export default class VaultPilotPlugin extends Plugin {
 
     // Converged Ribbon set (Pulse, Focus, AI Copilot, RSS Reader)
     this.addRibbonIcon("activity", "打开 VaultPilot 知识脉搏", () => {
-      this.openWorkbenchView("pulse");
+      uiAction(() => this.openWorkbenchView("pulse"))();
     });
     this.addRibbonIcon("target", "打开 VaultPilot 今日焦点", () => {
-      this.openWorkbenchView("focus");
+      uiAction(() => this.openWorkbenchView("focus"))();
     });
     this.addRibbonIcon("sparkles", "VaultPilot AI 副驾驶", () => {
-      this.openAICopilot({ attachActiveNote: true });
+      uiAction(() => this.openAICopilot({ attachActiveNote: true }))();
     });
     this.addRibbonIcon("newspaper", "打开 VaultPilot RSS 阅读器", () => {
-      void this.openRssView();
+      uiAction(() => this.openRssView())();
     });
 
     // Status bar
     this.statusBarEl = this.addStatusBarItem();
     this.statusBarEl.addClass("vp-status-bar");
-    this.statusBarEl.addEventListener("click", () => this.openWorkbenchView("pulse"));
+    this.statusBarEl.addEventListener("click", uiAction(() => this.openWorkbenchView("pulse")));
 
     this.wxlinkStatusBarEl = this.addStatusBarItem();
     this.wxlinkStatusBarEl.addClass("vp-status-bar", "vp-wxlink-status-bar");
-    this.wxlinkStatusBarEl.addEventListener("click", () => void this.openWXLinkView());
+    this.wxlinkStatusBarEl.addEventListener("click", uiAction(() => this.openWXLinkView()));
     this.wxlinkService.onStateChange(() => {
       this.updateStatusBar();
       this.refreshOpenViews();
@@ -259,17 +261,17 @@ export default class VaultPilotPlugin extends Plugin {
     this.addCommand({
       id: "open-workbench",
       name: "打开今日焦点工作台 (Open Workbench)",
-      callback: () => this.openWorkbenchView("focus"),
+      callback: uiAction(() => this.openWorkbenchView("focus")),
     });
     this.addCommand({
       id: "open-ai-copilot",
       name: "打开 AI 副驾驶 (Open AI Copilot)",
-      callback: () => this.openAICopilot({ attachActiveNote: true }),
+      callback: uiAction(() => this.openAICopilot({ attachActiveNote: true })),
     });
     this.addCommand({
       id: "open-agent-center",
       name: "打开 AI Agent 检测与接入中心 (Open AI Agent Center)",
-      callback: () => this.openAICopilot({ initialTab: "agents" }),
+      callback: uiAction(() => this.openAICopilot({ initialTab: "agents" })),
     });
     this.addCommand({
       id: "ai-explain-selection",
@@ -278,11 +280,11 @@ export default class VaultPilotPlugin extends Plugin {
         const sel = editor.getSelection()?.trim();
         if (!sel || !ctx.file) return false;
         if (!checking) {
-          this.openAICopilot({
+          uiAction(() => this.openAICopilot({
             prompt: `请清晰、深入地解释以下选中内容的核心含义、背景与关键要点：\n\n${sel}`,
             autoSend: true,
             attachActiveNote: true,
-          });
+          }))();
         }
         return true;
       },
@@ -294,11 +296,11 @@ export default class VaultPilotPlugin extends Plugin {
         const sel = editor.getSelection()?.trim();
         if (!sel || !ctx.file) return false;
         if (!checking) {
-          this.openAICopilot({
+          uiAction(() => this.openAICopilot({
             prompt: `请润色以下选中段落，使其逻辑更清晰、表达更精炼自然，并保持原意（输出优化版本与简短改动说明）：\n\n${sel}`,
             autoSend: true,
             attachActiveNote: true,
-          });
+          }))();
         }
         return true;
       },
@@ -310,12 +312,12 @@ export default class VaultPilotPlugin extends Plugin {
         const file = this.app.workspace.getActiveFile();
         if (!file || file.extension !== "md") return false;
         if (!checking) {
-          this.openAICopilot({
+          uiAction(() => this.openAICopilot({
             prompt:
               "请为当前笔记生成结构化摘要：包含核心结论、3-5 条关键要点以及 2 个可继续深化的思考问题。",
             autoSend: true,
             attachActiveNote: true,
-          });
+          }))();
         }
         return true;
       },
@@ -323,17 +325,17 @@ export default class VaultPilotPlugin extends Plugin {
     this.addCommand({
       id: "open-pulse",
       name: "打开知识脉搏与热力图 (Open Pulse Analytics)",
-      callback: () => this.openWorkbenchView("pulse"),
+      callback: uiAction(() => this.openWorkbenchView("pulse")),
     });
     this.addCommand({
       id: "open-governance",
       name: "打开库治理与体检中心 (Open Governance Center)",
-      callback: () => this.openGovernanceView(),
+      callback: uiAction(() => this.openGovernanceView()),
     });
     this.addCommand({
       id: "open-memo-stream",
       name: "打开右侧 Flomo 速记台 (Open Memo Stream)",
-      callback: () => this.openMemoStreamView(),
+      callback: uiAction(() => this.openMemoStreamView()),
     });
     this.addCommand({
       id: "toggle-asr-floating",
@@ -343,17 +345,17 @@ export default class VaultPilotPlugin extends Plugin {
     this.addCommand({
       id: "open-asr-popout",
       name: "弹出独立语音转写窗口 (Open Popout Voice ASR)",
-      callback: () => this.openAsrPopout(),
+      callback: uiAction(() => this.openAsrPopout()),
     });
     this.addCommand({
       id: "open-asr-view",
       name: "打开语音转写面板 (Open Voice ASR)",
-      callback: () => this.openAsrView(),
+      callback: uiAction(() => this.openAsrView()),
     });
     this.addCommand({
       id: "open-wechat-publisher",
       name: "打开公众号排版与发布预览 (Open WeChat Publisher)",
-      callback: () => this.openWeChatPublisherView(),
+      callback: uiAction(() => this.openWeChatPublisherView()),
     });
     this.addCommand({
       id: "open-recall-vault",
@@ -394,7 +396,7 @@ export default class VaultPilotPlugin extends Plugin {
     this.addCommand({
       id: "open-daily-note",
       name: "打开或生成今日日记（带未完任务滚存）",
-      callback: () => this.captureService.openOrCreateDailyNote(true),
+      callback: uiAction(() => this.captureService.openOrCreateDailyNote(true)),
     });
     this.addCommand({
       id: "toggle-zen-focus",
@@ -404,7 +406,7 @@ export default class VaultPilotPlugin extends Plugin {
     this.addCommand({
       id: "generate-agents-md",
       name: "同步根目录 AGENTS.md（AI 协同协议）",
-      callback: () => this.bootstrapService.generateAgentsMd(),
+      callback: uiAction(() => this.bootstrapService.generateAgentsMd()),
     });
     this.addCommand({
       id: "suggest-links-current",
@@ -439,37 +441,37 @@ export default class VaultPilotPlugin extends Plugin {
     this.addCommand({
       id: "ai-invalid-file-scan",
       name: "AI 扫描库中无效文件 (AI Invalid File Scanner)",
-      callback: () => this.openInvalidFilesGovernance(),
+      callback: uiAction(() => this.openInvalidFilesGovernance()),
     });
     this.addCommand({
       id: "open-secret-vault",
       name: "打开本地凭证保险箱 (Open Local Secret Vault)",
-      callback: () => this.openSecretVault(),
+      callback: uiAction(() => this.openSecretVault()),
     });
     this.addCommand({
       id: "open-tempo",
       name: "打开 Tempo 任务与意图中心 (Open Tempo)",
-      callback: () => this.openTempoView(),
+      callback: uiAction(() => this.openTempoView()),
     });
     this.addCommand({
       id: "open-rss-reader",
       name: "打开 RSS 阅读器 (Open RSS Reader)",
-      callback: () => void this.openRssView(),
+      callback: uiAction(() => this.openRssView()),
     });
     this.addCommand({
       id: "refresh-rss-feeds",
       name: "刷新全部 RSS 订阅源 (Refresh RSS Feeds)",
-      callback: () => void this.rssService.refreshOutdated(true),
+      callback: uiAction(() => this.rssService.refreshOutdated(true)),
     });
     this.addCommand({
       id: "open-rss-config-file",
       name: "打开 RSS 订阅源配置文件 (Open RSS Config File)",
-      callback: () => void this.rssService.createOrOpenConfigFile(false),
+      callback: uiAction(() => this.rssService.createOrOpenConfigFile(false)),
     });
     this.addCommand({
       id: "open-wxlink",
       name: "打开微信通道控制中心 (Open WXLink Bridge)",
-      callback: () => void this.openWXLinkView(),
+      callback: uiAction(() => this.openWXLinkView()),
     });
     this.addCommand({
       id: "wxlink-login",
@@ -479,7 +481,7 @@ export default class VaultPilotPlugin extends Plugin {
     this.addCommand({
       id: "wxlink-connect",
       name: "微信通道：连接微信 (WXLink Connect)",
-      callback: () => void this.wxlinkService.connect(),
+      callback: uiAction(() => this.wxlinkService.connect()),
     });
     this.addCommand({
       id: "wxlink-disconnect",
@@ -489,15 +491,15 @@ export default class VaultPilotPlugin extends Plugin {
     this.addCommand({
       id: "wxlink-open-inbox",
       name: "微信通道：打开今日收件箱 (WXLink Open Today Inbox)",
-      callback: () => void this.wxlinkService.openTodayInbox(),
+      callback: uiAction(() => this.wxlinkService.openTodayInbox()),
     });
     this.addCommand({
       id: "wxlink-flush-outbox",
       name: "微信通道：立即投递发件箱 (WXLink Flush Outbox)",
-      callback: async () => {
+      callback: uiAction(async () => {
         const count = await this.wxlinkService.flushOutboxNow();
         new Notice(count > 0 ? `WXLink：已投递 ${count} 项发件箱内容` : "WXLink：发件箱暂无可投递文件");
-      },
+      }),
     });
     this.addCommand({
       id: "wxlink-send-current",
@@ -506,7 +508,7 @@ export default class VaultPilotPlugin extends Plugin {
         const file = this.getLastActiveMarkdownFile();
         if (!file) return false;
         if (!checking) {
-          void (async () => {
+          uiAction(async () => {
             const view = this.app.workspace.activeLeaf?.view as
               | { editor?: { getSelection?: () => string } }
               | undefined;
@@ -530,43 +532,43 @@ export default class VaultPilotPlugin extends Plugin {
     this.addCommand({
       id: "generate-weekly-digest",
       name: "生成本周复盘周报 (Generate Weekly Review)",
-      callback: () => this.digestGenerator.generateWeeklyDigest(this.aiProvider.isConfigured()),
+      callback: uiAction(() => this.digestGenerator.generateWeeklyDigest(this.aiProvider.isConfigured())),
     });
     this.addCommand({
       id: "undo-last-governance",
       name: "撤销上一次库治理操作 (Undo Last Governance Action)",
-      callback: async () => {
+      callback: uiAction(async () => {
         if (await this.undoJournal.undoLatest()) this.refreshOpenViews();
-      },
+      }),
     });
     this.addCommand({
       id: "cycle-hero-banner",
       name: "切换工作台封面图 (Cycle Hero Banner)",
-      callback: () => this.cycleHeroBanner(),
+      callback: uiAction(() => this.cycleHeroBanner()),
     });
     this.addCommand({
       id: "toggle-reading-theme",
       name: "切换全局 Obsidian 阅读美学主题 (Toggle Reading Theme)",
-      callback: async () => {
+      callback: uiAction(async () => {
         this.settings.readingTheme.enabled = !this.settings.readingTheme.enabled;
         await this.saveSettings();
         this.applyReadingTheme();
         new Notice(
           this.settings.readingTheme.enabled ? "已开启全局阅读美学增强" : "已恢复 Obsidian 默认阅读样式"
         );
-      },
+      }),
     });
     this.addCommand({
       id: "cycle-reading-width",
       name: "切换笔记阅读宽度档位（精读 / 宽幅 / 全宽） (Cycle Reading Width)",
-      callback: async () => {
+      callback: uiAction(async () => {
         const curIdx = READING_WIDTH_PRESETS.findIndex(
           (p) => p.id === this.settings.readingTheme.width
         );
         const nextPreset = READING_WIDTH_PRESETS[(curIdx + 1) % READING_WIDTH_PRESETS.length];
         await this.setReadingWidth(nextPreset.id);
         new Notice(`阅读宽度：${nextPreset.label}（${nextPreset.pxLabel}）`);
-      },
+      }),
     });
     this.addCommand({
       id: "open-reading-settings",
@@ -578,18 +580,18 @@ export default class VaultPilotPlugin extends Plugin {
     this.addCommand({
       id: "toggle-note-properties",
       name: "切换显示/隐藏笔记属性 (Toggle Note Properties)",
-      callback: async () => {
+      callback: uiAction(async () => {
         const next = this.settings.readingTheme.showProperties === false;
         this.settings.readingTheme.showProperties = next;
         await this.saveSettings();
         this.applyReadingTheme();
         new Notice(next ? "已显示笔记属性" : "已隐藏笔记属性");
-      },
+      }),
     });
     this.addCommand({
       id: "cycle-glass-mode",
       name: "切换全局磨砂玻璃模式 (Cycle Global Frosted Glass Mode)",
-      callback: async () => {
+      callback: uiAction(async () => {
         const order: GlassMode[] = ["off", "wallpaper-glass", "window-mica", "window-acrylic"];
         const isMac = Platform.isMacOS;
         const labels: Record<GlassMode, string> = {
@@ -605,7 +607,7 @@ export default class VaultPilotPlugin extends Plugin {
         this.applyReadingTheme();
         this.refreshWorkbenchOnly();
         new Notice(`全局磨砂模式：${labels[next]}`);
-      },
+      }),
     });
 
     // Editor context menu for Annotations + AI Copilot + Filing Advisor
@@ -623,24 +625,24 @@ export default class VaultPilotPlugin extends Plugin {
             item
               .setTitle("VaultPilot AI：解释选中内容")
               .setIcon("sparkles")
-              .onClick(() =>
+              .onClick(uiAction(() =>
                 this.openAICopilot({
                   prompt: `请清晰、深入地解释以下选中内容的核心含义、背景与关键要点：\n\n${sel}`,
                   autoSend: true,
                   attachActiveNote: true,
-                })
+                }))
               )
           );
           menu.addItem((item) =>
             item
               .setTitle("VaultPilot AI：润色选中内容")
               .setIcon("wand-2")
-              .onClick(() =>
+              .onClick(uiAction(() =>
                 this.openAICopilot({
                   prompt: `请润色以下选中段落，使其逻辑更清晰、表达更精炼自然，并保持原意（输出优化版本与简短改动说明）：\n\n${sel}`,
                   autoSend: true,
                   attachActiveNote: true,
-                })
+                }))
               )
           );
         }
@@ -649,13 +651,13 @@ export default class VaultPilotPlugin extends Plugin {
             item
               .setTitle("VaultPilot AI：总结当前笔记")
               .setIcon("bot")
-              .onClick(() =>
+              .onClick(uiAction(() =>
                 this.openAICopilot({
                   prompt:
                     "请为当前笔记生成结构化摘要：包含核心结论、3-5 条关键要点以及 2 个可继续深化的思考问题。",
                   autoSend: true,
                   attachActiveNote: true,
-                })
+                }))
               )
           );
           menu.addItem((item) =>
@@ -721,7 +723,7 @@ export default class VaultPilotPlugin extends Plugin {
     );
     const debouncedRssConfigReload = debounce(
       () => {
-        void this.rssService.reloadGroupsFromVaultFile(false);
+        uiAction(() => this.rssService.reloadGroupsFromVaultFile(false))();
       },
       600,
       true
@@ -761,7 +763,8 @@ export default class VaultPilotPlugin extends Plugin {
       })
     );
 
-    this.app.workspace.onLayoutReady(async () => {
+    this.app.workspace.onLayoutReady(uiAction(async () => {
+      if (this.unloaded) return;
       const initialActive = this.app.workspace.getActiveFile();
       if (initialActive instanceof TFile && initialActive.extension === "md") {
         this.lastActiveMarkdownFile = initialActive;
@@ -770,6 +773,7 @@ export default class VaultPilotPlugin extends Plugin {
         this.pendingV2MigrationSave = false;
         await this.saveSettings();
       }
+      if (this.unloaded) return;
       this.applyReadingTheme();
       this.readingRailManager.refresh();
       this.newTabLauncher.enhanceEmptyLeaves();
@@ -782,30 +786,34 @@ export default class VaultPilotPlugin extends Plugin {
         }
       }
 
-      void this.rssService.onLayoutReady();
+      if (this.unloaded) return;
+      await this.rssService.onLayoutReady();
       if (this.wxlinkInitPromise) {
         await this.wxlinkInitPromise;
       }
+      // 卸载可能发生在初始化等待期间，恢复后不能再启动后台循环或新增计时器。
+      if (this.unloaded) return;
       this.wxlinkService.onLayoutReady();
 
       // Defer heavy vault audit and CLI agent detection until after first paint
       this.deferredStartupTimers.push(
         window.setTimeout(() => {
-          void this.runVaultAuditAndUpdateStatus();
+          uiAction(() => this.runVaultAuditAndUpdateStatus(), "知识库审计失败，请重试")();
         }, 1500),
         window.setTimeout(() => {
-          this.agentDetector
-            .scanAll(true)
-            .then(() => this.refreshAICopilotOnly())
-            .catch(() => {});
+          uiAction(async () => {
+            await this.agentDetector.scanAll(true);
+            this.refreshAICopilotOnly();
+          }, "Agent 扫描失败，请手动重试")();
         }, 2500)
       );
-    });
+    }));
   }
 
   onunload(): void {
+    this.unloaded = true;
     for (const id of this.deferredStartupTimers) {
-      clearTimeout(id);
+      window.clearTimeout(id);
     }
     this.deferredStartupTimers = [];
     this.rssService?.dispose();

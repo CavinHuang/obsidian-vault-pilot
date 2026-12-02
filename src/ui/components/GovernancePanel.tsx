@@ -1,5 +1,6 @@
+import { uiAction } from "../../utils/uiAction";
 import { Notice, TFile } from "obsidian";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type VaultPilotPlugin from "../../main";
 import { AuditReport } from "../../governance/AuditEngine";
 import { FilingSuggestion } from "../../ai/FilingAdvisor";
@@ -127,12 +128,19 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
     setTab(initialTab);
   }, [initialTab, tabSignal]);
 
-  const runScan = async (clearSelections = false) => {
+  const disposedRef = useRef(false);
+  useEffect(() => {
+    disposedRef.current = false;
+    return () => { disposedRef.current = true; };
+  }, []);
+
+  const runScan = useCallback(async (clearSelections = false) => {
     if (scanningRef.current) return;
     scanningRef.current = true;
     setScanning(true);
     try {
       const res = await plugin.runVaultAuditAndUpdateStatus();
+      if (disposedRef.current) return;
       setReport(res);
       if (clearSelections) {
         setSelectedInbox({});
@@ -146,11 +154,13 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
         setSelectedMeta((prev) => pruneSelectionMap(prev, validMeta));
         setSelectedAttachments((prev) => pruneSelectionMap(prev, validAtt));
       }
+    } catch {
+      if (!disposedRef.current) new Notice("扫描知识库失败，请重试");
     } finally {
       scanningRef.current = false;
-      setScanning(false);
+      if (!disposedRef.current) setScanning(false);
     }
-  };
+  }, [plugin]);
 
   // Run ONE fresh scan on mount; never re-trigger scan on refreshSignal (prevents
   // runVaultAuditAndUpdateStatus -> refreshWorkbenchOnly -> refreshSignal infinite loop
@@ -158,11 +168,11 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
   useEffect(() => {
     if (!mountedRef.current) {
       mountedRef.current = true;
-      runScan(false);
+      void runScan(false);
     } else if (plugin.lastAuditReport && !scanningRef.current) {
       setReport(plugin.lastAuditReport);
     }
-  }, [refreshSignal]);
+  }, [refreshSignal, plugin.lastAuditReport, runScan]);
 
   const openFile = async (path: string, line?: number) => {
     const file = plugin.app.vault.getAbstractFileByPath(path);
@@ -349,7 +359,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
   const formatErr = (err: unknown): string =>
     err instanceof Error ? err.message : String(err);
 
-  const handleQuickSafeFix = async () => {
+  const handleQuickSafeFix = uiAction(async () => {
     if (!report || busyAction !== null) return;
     setBusyAction("quick-fix");
     try {
@@ -367,9 +377,9 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
     } finally {
       setBusyAction(null);
     }
-  };
+  }, "治理操作失败，请重试并确认更改已保存");
 
-  const handleExportReport = async () => {
+  const handleExportReport = uiAction(async () => {
     if (!report || busyAction !== null) return;
     setBusyAction("export");
     try {
@@ -380,9 +390,9 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
     } finally {
       setBusyAction(null);
     }
-  };
+  }, "治理操作失败，请重试并确认更改已保存");
 
-  const handleScanInvalid = async (useAI: boolean) => {
+  const handleScanInvalid = uiAction(async (useAI: boolean) => {
     if (invalidScanning) return;
     setInvalidScanning(true);
     setInvalidProgress({
@@ -411,7 +421,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
       setInvalidScanning(false);
       setInvalidProgress(null);
     }
-  };
+  }, "治理操作失败，请重试并确认更改已保存");
 
   const removeInvalidPaths = (paths: string[]) => {
     const removed = new Set(paths);
@@ -423,7 +433,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
     });
   };
 
-  const handleBatchArchiveInvalid = async () => {
+  const handleBatchArchiveInvalid = uiAction(async () => {
     if (selectedInvalidList.length === 0 || busyAction !== null) return;
     const targetFolder = `${plugin.settings.archiveFolder}/无效文件归档`;
     const paths = selectedInvalidList.map((i) => i.path);
@@ -439,9 +449,9 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
     } finally {
       setBusyAction(null);
     }
-  };
+  }, "治理操作失败，请重试并确认更改已保存");
 
-  const handleBatchTrashInvalid = async () => {
+  const handleBatchTrashInvalid = uiAction(async () => {
     if (selectedInvalidList.length === 0 || busyAction !== null) return;
     const paths = selectedInvalidList.map((i) => i.path);
     setBusyAction("batch-trash-invalid");
@@ -450,13 +460,13 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
       removeInvalidPaths(paths);
       await runScan(false);
     } catch (err) {
-      new Notice(`批量移入回收站失败：${formatErr(err)}`);
+      new Notice(`批量删除失败：${formatErr(err)}`);
     } finally {
       setBusyAction(null);
     }
-  };
+  }, "治理操作失败，请重试并确认更改已保存");
 
-  const handleBatchFilingAdvice = async () => {
+  const handleBatchFilingAdvice = uiAction(async () => {
     if (busyAction !== null) return;
     const pool = selectedInboxList.length > 0 ? selectedInboxList : filteredInbox;
     const mdFiles: TFile[] = [];
@@ -503,9 +513,9 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
       setBusyAction(null);
       setFilingProgress(null);
     }
-  };
+  }, "治理操作失败，请重试并确认更改已保存");
 
-  const handleBatchMoveInbox = async () => {
+  const handleBatchMoveInbox = uiAction(async () => {
     const items = selectedInboxList.map((i) => ({
       path: i.path,
       targetFolder: customTargets[i.path] ?? i.suggestedFolder,
@@ -520,9 +530,9 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
     } finally {
       setBusyAction(null);
     }
-  };
+  }, "治理操作失败，请重试并确认更改已保存");
 
-  const handleTrashEmptyInbox = async () => {
+  const handleTrashEmptyInbox = uiAction(async () => {
     if (emptyInboxItems.length === 0 || busyAction !== null) return;
     setBusyAction("trash-empty");
     try {
@@ -533,7 +543,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
     } finally {
       setBusyAction(null);
     }
-  };
+  }, "治理操作失败，请重试并确认更改已保存");
 
   const runSafeAction = async (
     actionKey: string,
@@ -552,7 +562,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
     }
   };
 
-  const handleBatchFrontmatter = async (paths: string[]) => {
+  const handleBatchFrontmatter = uiAction(async (paths: string[]) => {
     if (paths.length === 0) {
       new Notice("请先在下方勾选需要补全元数据的笔记");
       return;
@@ -598,9 +608,9 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
       setBusyAction(null);
       setMetaProgress(null);
     }
-  };
+  }, "治理操作失败，请重试并确认更改已保存");
 
-  const handleSingleFrontmatter = async (filePath: string) => {
+  const handleSingleFrontmatter = uiAction(async (filePath: string) => {
     await runSafeAction(
       `fm:${filePath}`,
       async () => {
@@ -620,9 +630,9 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
       },
       "补全元数据失败"
     );
-  };
+  }, "治理操作失败，请重试并确认更改已保存");
 
-  const handleCleanNoisyTag = async (tag: string) => {
+  const handleCleanNoisyTag = uiAction(async (tag: string) => {
     await runSafeAction(
       `noisy:${tag}`,
       async () => {
@@ -637,16 +647,16 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
       },
       `清理 #${tag} 失败`
     );
-  };
+  }, "治理操作失败，请重试并确认更改已保存");
 
-  const handleRoleChange = async (folderName: string, role: FolderRole) => {
+  const handleRoleChange = uiAction(async (folderName: string, role: FolderRole) => {
     plugin.settings.folderRoles[folderName] = role;
     await plugin.saveSettings();
     new Notice(`已将目录「${folderName}」角色更新为 ${role}`);
-    runScan();
-  };
+    await runScan();
+  }, "治理操作失败，请重试并确认更改已保存");
 
-  const handleRefreshCoreMocs = async () => {
+  const handleRefreshCoreMocs = uiAction(async () => {
     if (!report || busyAction !== null) return;
     const targets = report.folderStats.filter(
       (d) =>
@@ -667,9 +677,9 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
     } finally {
       setBusyAction(null);
     }
-  };
+  }, "治理操作失败，请重试并确认更改已保存");
 
-  const handleMoveAllSecretsToVault = async () => {
+  const handleMoveAllSecretsToVault = uiAction(async () => {
     if (!report || report.secrets.length === 0 || busyAction !== null) return;
     const uniquePaths = Array.from(new Set(report.secrets.map((s) => s.filePath)));
     setBusyAction("move-all-secrets-vault");
@@ -690,35 +700,35 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
     } finally {
       setBusyAction(null);
     }
-  };
+  }, "治理操作失败，请重试并确认更改已保存");
 
-  const handleIgnoreSecretFile = async (filePath: string) => {
+  const handleIgnoreSecretFile = uiAction(async (filePath: string) => {
     if (!plugin.settings.secretIgnorePaths.includes(filePath)) {
       plugin.settings.secretIgnorePaths.push(filePath);
       await plugin.saveSettings();
       new Notice(`已将 ${filePath} 加入敏感巡检白名单`);
-      runScan();
+      await runScan();
     }
-  };
+  }, "治理操作失败，请重试并确认更改已保存");
 
-  const handleRestoreSecretFile = async (filePath: string) => {
+  const handleRestoreSecretFile = uiAction(async (filePath: string) => {
     plugin.settings.secretIgnorePaths = plugin.settings.secretIgnorePaths.filter(
       (p) => p !== filePath
     );
     await plugin.saveSettings();
     new Notice(`已将 ${filePath} 恢复敏感巡检`);
-    runScan();
-  };
+    await runScan();
+  }, "治理操作失败，请重试并确认更改已保存");
 
-  const handleDismissNoisyTag = async (tag: string) => {
+  const handleDismissNoisyTag = uiAction(async (tag: string) => {
     const lower = tag.toLowerCase();
     plugin.settings.noisyTags = plugin.settings.noisyTags.filter(
       (t) => t.toLowerCase() !== lower
     );
     await plugin.saveSettings();
     new Notice(`已将 #${tag} 移出噪点标签规则`);
-    runScan();
-  };
+    await runScan();
+  }, "治理操作失败，请重试并确认更改已保存");
 
   const undoEntries = plugin.undoJournal.getEntries();
   const agentsAbstract = plugin.app.vault.getAbstractFileByPath("AGENTS.md");
@@ -834,7 +844,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
             <button
               type="button"
               className="vp-btn vp-btn-sm vp-btn-primary"
-              onClick={() => runScan(false)}
+              onClick={uiAction(() => runScan(false), "操作失败，请重试并确认更改已保存")}
               disabled={scanning}
             >
               <Icon name="refresh-cw" size={13} className={scanning ? "vp-spin" : ""} />
@@ -856,12 +866,12 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
             <button
               type="button"
               className="vp-btn vp-btn-sm"
-              onClick={() =>
+              onClick={uiAction(() =>
                 plugin.openAICopilot({
                   prompt: "请基于当前库体检报告给出最高优先级的 3 步治理行动方案。",
                   autoSend: true,
                   attachHealth: true,
-                })
+                }), "操作失败，请重试并确认更改已保存")
               }
               title="结合 6 维体检报告生成优先治理方案"
             >
@@ -1214,14 +1224,14 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
                                   );
                                   await runScan(true);
                                 },
-                                "批量移入回收站失败"
+                                "批量删除失败"
                               );
                             }}
                             disabled={selectedInboxList.length === 0 || busyAction !== null}
                           >
                             <Icon name="trash-2" size={12} />
                             <span className="vp-num">
-                              批量回收站 ({selectedInboxList.length})
+                              批量删除 ({selectedInboxList.length})
                             </span>
                           </button>
                         </div>
@@ -1259,7 +1269,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
                                 />
                               </label>
                               <div className="vp-gov-row-main">
-                                <a className="vp-row-title" onClick={() => openFile(item.path)}>
+                                <a className="vp-row-title" onClick={uiAction(() => openFile(item.path), "操作失败，请重试并确认更改已保存")}>
                                   {item.path}
                                 </a>
                                 <div className="vp-flag-row">
@@ -1336,9 +1346,9 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
                                     type="button"
                                     className="vp-btn vp-btn-xs"
                                     onClick={() =>
-                                      plugin.openFilingAdvisorForPath(item.path, () =>
-                                        runScan(false)
-                                      )
+                                      plugin.openFilingAdvisorForPath(item.path, uiAction(() =>
+                                        runScan(false), "刷新体检报告失败，请重试"
+                                      ))
                                     }
                                     title="打开 AI 文档归属顾问（推荐目录、标题与标签）"
                                   >
@@ -1356,13 +1366,13 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
                                         await plugin.auditEngine.trashFileSafely(item.path);
                                         await runScan();
                                       },
-                                      "移入回收站失败"
+                                      "按 Obsidian 删除设置处理失败"
                                     )
                                   }
                                   disabled={busyAction !== null}
                                 >
                                   <Icon name="trash-2" size={12} />
-                                  <span>回收站</span>
+                                  <span>删除</span>
                                 </button>
                               </div>
                             </div>
@@ -1511,7 +1521,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
                                       <Icon name={isKept ? "check-circle-2" : "circle"} size={12} />
                                       <span>{isKept ? "保留首选" : "设为首选"}</span>
                                     </button>
-                                    <a className="vp-row-title" onClick={() => openFile(f.path)}>
+                                    <a className="vp-row-title" onClick={uiAction(() => openFile(f.path), "操作失败，请重试并确认更改已保存")}>
                                       {f.path}
                                     </a>
                                     <span className="vp-meta vp-num">
@@ -1521,7 +1531,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
                                     <button
                                       type="button"
                                       className="vp-btn vp-btn-xs vp-btn-ghost"
-                                      onClick={() => openFile(f.path)}
+                                      onClick={uiAction(() => openFile(f.path), "操作失败，请重试并确认更改已保存")}
                                     >
                                       打开
                                     </button>
@@ -1572,7 +1582,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
                           )}
                         </h3>
                         <span className="vp-card-hint">
-                          AI 结合字数、双链与语义识别空白 / 未命名 / 低价值碎片文件，支持批量安全归档（可撤销）或移入系统回收站；已自动保护归档区、自动生成文件与敏感笔记。
+                          AI 结合字数、双链与语义识别空白 / 未命名 / 低价值碎片文件，支持批量安全归档（可撤销）或按 Obsidian 删除设置处理；已自动保护归档区、自动生成文件与敏感笔记。
                         </span>
                       </div>
                       <div className="vp-card-actions">
@@ -1745,7 +1755,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
                           >
                             <Icon name="trash-2" size={12} />
                             <span className="vp-num">
-                              批量移入回收站 ({selectedInvalidList.length})
+                              批量删除 ({selectedInvalidList.length})
                             </span>
                           </button>
                         </div>
@@ -1787,7 +1797,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
                                 />
                               </label>
                               <div className="vp-gov-row-main">
-                                <a className="vp-row-title" onClick={() => openFile(item.path)}>
+                                <a className="vp-row-title" onClick={uiAction(() => openFile(item.path), "操作失败，请重试并确认更改已保存")}>
                                   {item.path}
                                 </a>
                                 <div className="vp-flag-row">
@@ -1899,7 +1909,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
                         <button
                           type="button"
                           className="vp-btn vp-btn-sm"
-                          onClick={() => plugin.openSecretVault()}
+                          onClick={uiAction(() => plugin.openSecretVault(), "操作失败，请重试并确认更改已保存")}
                           title="打开本地凭证保险箱"
                         >
                           <Icon name="key-round" size={13} className="vp-accent-icon" />
@@ -1964,7 +1974,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
                             <div className="vp-gov-row-main">
                               <a
                                 className="vp-row-title"
-                                onClick={() => openFile(sec.filePath, sec.line)}
+                                onClick={uiAction(() => openFile(sec.filePath, sec.line), "操作失败，请重试并确认更改已保存")}
                               >
                                 {sec.filePath} : 第 {sec.line} 行
                               </a>
@@ -2017,7 +2027,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
                               <button
                                 type="button"
                                 className="vp-btn vp-btn-xs"
-                                onClick={() => openFile(sec.filePath, sec.line)}
+                                onClick={uiAction(() => openFile(sec.filePath, sec.line), "操作失败，请重试并确认更改已保存")}
                               >
                                 <Icon name="external-link" size={12} />
                                 <span>定位处理</span>
@@ -2047,7 +2057,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
                         <div className="vp-gov-whitelist">
                           {plugin.settings.secretIgnorePaths.map((p) => (
                             <div key={p} className="vp-row-item">
-                              <a className="vp-row-title" onClick={() => openFile(p)}>
+                              <a className="vp-row-title" onClick={uiAction(() => openFile(p), "操作失败，请重试并确认更改已保存")}>
                                 {p}
                               </a>
                               <button
@@ -2265,7 +2275,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
                                 />
                               </label>
                               <span className="vp-badge">{f.folder}</span>
-                              <a className="vp-row-title" onClick={() => openFile(f.path)}>
+                              <a className="vp-row-title" onClick={uiAction(() => openFile(f.path), "操作失败，请重试并确认更改已保存")}>
                                 {f.path}
                               </a>
                               <span className="vp-meta vp-num">{formatRelativeDate(f.mtime)}</span>
@@ -2421,12 +2431,12 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
                               <button
                                 type="button"
                                 className="vp-btn vp-btn-xs"
-                                onClick={() =>
+                                onClick={uiAction(() =>
                                   plugin.openAICopilot({
                                     attachProject: dir.name,
                                     prompt: `请分析目录「${dir.name}/」的内容结构与知识密度，给出整理、合并或沉淀建议。`,
                                     autoSend: true,
-                                  })
+                                  }), "操作失败，请重试并确认更改已保存")
                                 }
                                 title={`附带 ${dir.name}/ 笔记上下文打开 AI 副驾驶分析`}
                               >
@@ -2547,7 +2557,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
                                 <div className="vp-gov-row-main">
                                   <a
                                     className="vp-row-title"
-                                    onClick={() => openFile(b.sourcePath)}
+                                    onClick={uiAction(() => openFile(b.sourcePath), "操作失败，请重试并确认更改已保存")}
                                   >
                                     {b.sourcePath}
                                   </a>
@@ -2675,7 +2685,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
                             {filteredOrphans.map((f) => (
                               <div key={f.path} className="vp-row-item">
                                 <span className="vp-badge">{f.folder}</span>
-                                <a className="vp-row-title" onClick={() => openFile(f.path)}>
+                                <a className="vp-row-title" onClick={uiAction(() => openFile(f.path), "操作失败，请重试并确认更改已保存")}>
                                   {f.path}
                                 </a>
                                 <span className="vp-meta vp-num">
@@ -2692,7 +2702,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
                                 <button
                                   type="button"
                                   className="vp-btn vp-btn-xs vp-btn-ghost"
-                                  onClick={() => openFile(f.path)}
+                                  onClick={uiAction(() => openFile(f.path), "操作失败，请重试并确认更改已保存")}
                                 >
                                   打开
                                 </button>
@@ -2760,7 +2770,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
                             >
                               <Icon name="trash-2" size={12} />
                               <span className="vp-num">
-                                批量移入回收站 ({selectedAttachmentPaths.length})
+                                批量删除 ({selectedAttachmentPaths.length})
                               </span>
                             </button>
                           </div>
@@ -2795,7 +2805,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
                                       }}
                                     />
                                   </label>
-                                  <a className="vp-row-title" onClick={() => openFile(a.path)}>
+                                  <a className="vp-row-title" onClick={uiAction(() => openFile(a.path), "操作失败，请重试并确认更改已保存")}>
                                     {a.path}
                                   </a>
                                   <span className="vp-meta vp-num">
@@ -2817,7 +2827,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
                                     disabled={busyAction !== null}
                                   >
                                     <Icon name="trash-2" size={12} />
-                                    <span>回收站</span>
+                                    <span>删除</span>
                                   </button>
                                 </div>
                               );
@@ -2875,7 +2885,7 @@ export const GovernancePanel: React.FC<GovernancePanelProps> = ({
                     <button
                       type="button"
                       className="vp-btn vp-btn-xs"
-                      onClick={() => openFile(agentsFile.path)}
+                      onClick={uiAction(() => openFile(agentsFile.path), "操作失败，请重试并确认更改已保存")}
                     >
                       <Icon name="external-link" size={12} />
                       <span>打开查看</span>

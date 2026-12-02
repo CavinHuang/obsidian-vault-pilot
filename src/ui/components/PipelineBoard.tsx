@@ -1,3 +1,4 @@
+import { uiAction } from "../../utils/uiAction";
 import { Notice, TFile } from "obsidian";
 import React, { useMemo, useState } from "react";
 import type VaultPilotPlugin from "../../main";
@@ -99,17 +100,17 @@ export const PipelineBoard: React.FC<PipelineBoardProps> = ({
     return true;
   };
 
-  const handlePromoteTopic = async (filePath: string) => {
+  const handlePromoteTopic = uiAction(async (filePath: string) => {
     if (!guardWritable(filePath)) return;
     await plugin.pipelineService.promoteTopicToScheduled(filePath);
     onRefresh();
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
-  const handleAdvanceArticle = async (filePath: string) => {
+  const handleAdvanceArticle = uiAction(async (filePath: string) => {
     if (!guardWritable(filePath)) return;
     await plugin.pipelineService.advanceArticleStage(filePath);
     onRefresh();
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
   return (
     <div className="vp-stack-lg">
@@ -161,7 +162,7 @@ export const PipelineBoard: React.FC<PipelineBoardProps> = ({
             <button
               type="button"
               className="vp-btn vp-btn-sm"
-              onClick={() => plugin.openWeChatPublisherView()}
+              onClick={uiAction(() => plugin.openWeChatPublisherView(), "操作失败，请重试并确认更改已保存")}
               title="打开公众号杂志排版预览器"
             >
               <Icon name="send" size={13} className="vp-accent-icon" />
@@ -281,7 +282,7 @@ export const PipelineBoard: React.FC<PipelineBoardProps> = ({
               <button
                 type="button"
                 className="vp-btn vp-btn-sm"
-                onClick={() => plugin.openWeChatPublisherView()}
+                onClick={uiAction(() => plugin.openWeChatPublisherView(), "操作失败，请重试并确认更改已保存")}
               >
                 <Icon name="send" size={13} />
                 <span>公众号杂志排版</span>

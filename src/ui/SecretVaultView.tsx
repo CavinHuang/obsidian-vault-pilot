@@ -1,3 +1,4 @@
+import { uiAction } from "../utils/uiAction";
 import { ItemView, Notice, TFile, WorkspaceLeaf } from "obsidian";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot, Root } from "react-dom/client";
@@ -69,17 +70,29 @@ const SecretVaultApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: number
     };
   }, [clearAllRevealTimers]);
 
+  const mountedRef = useRef(false);
+  const loadRequestRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
   const loadAll = useCallback(async () => {
+    const request = ++loadRequestRef.current;
     setLoading(true);
     try {
       const [creds, scattered] = await Promise.all([
         plugin.secretVaultService.scanVaultCredentials(),
         plugin.secretVaultService.scanScatteredFiles(),
       ]);
+      // 外部刷新与写入后刷新可交错，旧扫描不得覆盖当前凭证列表。
+      if (!mountedRef.current || request !== loadRequestRef.current) return;
       setEntries(creds);
       setScatteredFiles(scattered);
+    } catch {
+      if (mountedRef.current && request === loadRequestRef.current) new Notice("加载凭证保险箱失败，请重试");
     } finally {
-      setLoading(false);
+      if (mountedRef.current && request === loadRequestRef.current) setLoading(false);
     }
   }, [plugin.secretVaultService]);
 
@@ -143,9 +156,10 @@ const SecretVaultApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: number
     });
   };
 
-  const copyValue = async (key: string, value: string, noticeMsg: string) => {
+  const copyValue = uiAction(async (key: string, value: string, noticeMsg: string) => {
     if (!value) return;
     await navigator.clipboard.writeText(value);
+    if (!mountedRef.current) return;
     new Notice(noticeMsg);
     setCopiedKey(key);
     if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
@@ -153,10 +167,11 @@ const SecretVaultApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: number
       setCopiedKey(null);
       copyTimerRef.current = null;
     }, 1800);
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
-  const copyIgnoreRegex = async () => {
+  const copyIgnoreRegex = uiAction(async () => {
     await navigator.clipboard.writeText(ignorePattern);
+    if (!mountedRef.current) return;
     new Notice(`已复制忽略正则：${ignorePattern}`);
     setCopiedRegex(true);
     if (regexTimerRef.current !== null) window.clearTimeout(regexTimerRef.current);
@@ -164,9 +179,9 @@ const SecretVaultApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: number
       setCopiedRegex(false);
       regexTimerRef.current = null;
     }, 2000);
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
-  const openFileAtLine = async (path: string, line?: number) => {
+  const openFileAtLine = uiAction(async (path: string, line?: number) => {
     const f = plugin.app.vault.getAbstractFileByPath(path);
     if (!(f instanceof TFile)) {
       new Notice(`未找到文件：${path}`);
@@ -179,9 +194,9 @@ const SecretVaultApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: number
         ? { eState: { line: Math.max(0, line - 1) } }
         : undefined
     );
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
-  const handleMoveScattered = async (path: string) => {
+  const handleMoveScattered = uiAction(async (path: string) => {
     setBusyAction(`move:${path}`);
     try {
       const moved = await plugin.secretVaultService.moveFileToSecretVault(path);
@@ -191,11 +206,11 @@ const SecretVaultApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: number
         plugin.refreshOpenViews();
       }
     } finally {
-      setBusyAction(null);
+      if (mountedRef.current) setBusyAction(null);
     }
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
-  const handleMoveAllScattered = async () => {
+  const handleMoveAllScattered = uiAction(async () => {
     if (scatteredFiles.length === 0) return;
     setBusyAction("move-all");
     try {
@@ -208,11 +223,11 @@ const SecretVaultApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: number
       await loadAll();
       plugin.refreshOpenViews();
     } finally {
-      setBusyAction(null);
+      if (mountedRef.current) setBusyAction(null);
     }
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
-  const handleConsolidate = async (sourcePaths?: string[], actionId = "consolidate-all") => {
+  const handleConsolidate = uiAction(async (sourcePaths?: string[], actionId: string = "consolidate-all") => {
     setBusyAction(actionId);
     try {
       const res = await plugin.secretVaultService.consolidateToStructuredFiles(sourcePaths);
@@ -226,20 +241,20 @@ const SecretVaultApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: number
       await loadAll();
       plugin.refreshOpenViews();
     } finally {
-      setBusyAction(null);
+      if (mountedRef.current) setBusyAction(null);
     }
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
   const resetAddForm = () => {
-    setFormService("");
-    setFormAccount("");
-    setFormSecret("");
-    setFormShowSecret(false);
-    setFormExtraUrl("");
-    setFormNotes("");
+    setFormService(""); setFormAccount(""); setFormSecret("");
+    setFormShowSecret(false); setFormExtraUrl(""); setFormNotes("");
   };
+  const formDraftRef = useRef({ formService, formAccount, formSecret, formExtraUrl, formNotes });
+  useEffect(() => {
+    formDraftRef.current = { formService, formAccount, formSecret, formExtraUrl, formNotes };
+  }, [formService, formAccount, formSecret, formExtraUrl, formNotes]);
 
-  const handleSaveNewCredential = async (e: React.FormEvent) => {
+  const handleSaveNewCredential = uiAction(async (e: React.FormEvent) => {
     e.preventDefault();
     const service = formService.trim();
     const secret = formSecret.trim();
@@ -258,14 +273,24 @@ const SecretVaultApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: number
         notes: formNotes.trim() || undefined,
       });
       new Notice(`已安全保存至 ${file.path}`);
-      resetAddForm();
-      setShowAddForm(false);
+      if (!mountedRef.current) return;
+      setFormService((current) => current === formService ? "" : current);
+      setFormAccount((current) => current === formAccount ? "" : current);
+      setFormSecret((current) => current === formSecret ? "" : current);
+      setFormExtraUrl((current) => current === formExtraUrl ? "" : current);
+      setFormNotes((current) => current === formNotes ? "" : current);
+      setFormShowSecret(false);
+      const current = formDraftRef.current;
+      if (current.formService === formService && current.formAccount === formAccount &&
+          current.formSecret === formSecret && current.formExtraUrl === formExtraUrl && current.formNotes === formNotes) {
+        setShowAddForm(false);
+      }
       await loadAll();
       plugin.refreshOpenViews();
     } finally {
-      setBusyAction(null);
+      if (mountedRef.current) setBusyAction(null);
     }
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
   const hasUnstructuredEntries = useMemo(
     () => entries.some((e) => !e.managed),

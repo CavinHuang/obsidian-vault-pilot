@@ -1,3 +1,4 @@
+import { Notice } from "obsidian";
 import type VaultPilotPlugin from "../main";
 import type { AIBackendType, WXLinkAgentSettings } from "../settings/types";
 import type { InboundMessage } from "./core/types";
@@ -244,7 +245,11 @@ export class WXLinkAgentBridge {
     this.queue.push({ route, from, contextToken, rawText });
     this.wxlinkService.emitStateChange();
     if (!this.processing) {
-      void this.drainQueue();
+      // 队列 owner 接住发送失败，避免后台拒绝逃逸；每项原有 finally 仍负责清理输入状态。
+      void this.drainQueue().catch(() => {
+        console.error("[VaultPilot] WXLink Agent queue failed");
+        new Notice("微信 Agent 回复发送失败，请检查连接");
+      });
     }
   }
 

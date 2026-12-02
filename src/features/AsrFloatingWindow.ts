@@ -17,6 +17,8 @@ export class AsrFloatingWindow {
   private dragging = false;
   private dragOffsetX = 0;
   private dragOffsetY = 0;
+  private ownerWindow: Window | null = null;
+  private readonly onOwnerUnload = () => this.close();
 
   private readonly onPointerMoveBound: (e: PointerEvent) => void;
   private readonly onPointerUpBound: () => void;
@@ -41,10 +43,15 @@ export class AsrFloatingWindow {
       return;
     }
 
+    // 浮窗使用发起操作的窗口；拖动与卸载也必须回到这个窗口。
+    const document = activeDocument;
     const host = document.createElement("div");
     host.className = "vp-asr-float-host is-open";
     document.body.appendChild(host);
     this.hostEl = host;
+    // 子窗口关闭不会自动卸载 React 根；必须主动清理录音和异步转写所有者。
+    this.ownerWindow = host.win;
+    this.ownerWindow.addEventListener("unload", this.onOwnerUnload);
 
     this.restorePosition(host);
 
@@ -63,6 +70,8 @@ export class AsrFloatingWindow {
   }
 
   close(): void {
+    this.ownerWindow?.removeEventListener("unload", this.onOwnerUnload);
+    this.ownerWindow = null;
     this.stopDragListeners();
     if (this.root) {
       this.root.unmount();
@@ -80,6 +89,7 @@ export class AsrFloatingWindow {
   }
 
   private restorePosition(host: HTMLDivElement): void {
+    const window = host.win;
     try {
       const raw = window.localStorage.getItem(POS_STORAGE_KEY);
       if (raw) {
@@ -106,6 +116,7 @@ export class AsrFloatingWindow {
     if (target?.closest("button, input, textarea, select")) return;
 
     const rect = this.hostEl.getBoundingClientRect();
+    const window = this.hostEl.win;
     this.dragging = true;
     this.dragOffsetX = e.clientX - rect.left;
     this.dragOffsetY = e.clientY - rect.top;
@@ -120,6 +131,7 @@ export class AsrFloatingWindow {
 
   private handlePointerMove(e: PointerEvent): void {
     if (!this.dragging || !this.hostEl) return;
+    const window = this.hostEl.win;
     const width = this.hostEl.offsetWidth || 360;
     const height = Math.min(this.hostEl.offsetHeight || 120, window.innerHeight - 60);
     const nextLeft = Math.max(
@@ -142,7 +154,7 @@ export class AsrFloatingWindow {
       this.hostEl.classList.remove("is-dragging");
       const rect = this.hostEl.getBoundingClientRect();
       try {
-        window.localStorage.setItem(
+        this.hostEl.win.localStorage.setItem(
           POS_STORAGE_KEY,
           JSON.stringify({ left: Math.round(rect.left), top: Math.round(rect.top) })
         );
@@ -153,7 +165,7 @@ export class AsrFloatingWindow {
   }
 
   private stopDragListeners(): void {
-    window.removeEventListener("pointermove", this.onPointerMoveBound);
-    window.removeEventListener("pointerup", this.onPointerUpBound);
+    this.hostEl?.win.removeEventListener("pointermove", this.onPointerMoveBound);
+    this.hostEl?.win.removeEventListener("pointerup", this.onPointerUpBound);
   }
 }

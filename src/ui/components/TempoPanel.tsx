@@ -1,5 +1,6 @@
+import { uiAction } from "../../utils/uiAction";
 import { Notice, TFile } from "obsidian";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type VaultPilotPlugin from "../../main";
 import {
   TempoBucket,
@@ -227,35 +228,49 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
     return plugin.focusTimer.subscribe((st) => setTimerState(st));
   }, [plugin.focusTimer]);
 
-  const loadAll = async () => {
-    await plugin.tempoService.ensureInitialized();
-    const [mitRes, yestRes, taskRes] = await Promise.all([
-      plugin.mitFileService.getTodayMits(),
-      plugin.mitFileService.getYesterdayPendingMits(),
-      plugin.taskService.scanAllTasks(allMode),
-    ]);
-    setMitFilePath(mitRes.filePath);
-    setMits(mitRes.items);
-    setYesterdayMits(yestRes);
-    setVaultTasks(taskRes);
-    setRev((r) => r + 1);
-  };
+  const loadRequestRef = useRef(0);
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  const loadAll = useCallback(async () => {
+    const request = ++loadRequestRef.current;
+    try {
+      await plugin.tempoService.ensureInitialized();
+      const [mitRes, yestRes, taskRes] = await Promise.all([
+        plugin.mitFileService.getTodayMits(),
+        plugin.mitFileService.getYesterdayPendingMits(),
+        plugin.taskService.scanAllTasks(allMode),
+      ]);
+      // 外部刷新与操作后的重载可并发，过期请求不得覆盖当前结果。
+      if (!mountedRef.current || request !== loadRequestRef.current) return;
+      setMitFilePath(mitRes.filePath);
+      setMits(mitRes.items);
+      setYesterdayMits(yestRes);
+      setVaultTasks(taskRes);
+      setRev((r) => r + 1);
+    } catch {
+      if (mountedRef.current && request === loadRequestRef.current) new Notice("加载 Tempo 数据失败，请重试");
+    }
+  }, [plugin.tempoService, plugin.mitFileService, plugin.taskService, allMode]);
 
   useEffect(() => {
     void loadAll();
-  }, [refreshSignal]);
+  }, [refreshSignal, loadAll]);
 
   const bumpTempo = () => setRev((r) => r + 1);
 
-  // Live Tempo queries (re-computed whenever rev / view / search changes)
-  const counts: TempoCounts = useMemo(() => plugin.tempoService.getCounts(), [plugin, rev]);
-  const projects: TempoProject[] = useMemo(() => plugin.tempoService.getProjects(), [plugin, rev]);
-  const cycles: TempoCycle[] = useMemo(() => plugin.tempoService.getCycles(), [plugin, rev]);
+  // Tempo 服务原地更新，rev 是查询缓存的显式失效版本。
+  const counts: TempoCounts = useMemo(() => { void rev; return plugin.tempoService.getCounts(); }, [plugin, rev]);
+  const projects: TempoProject[] = useMemo(() => { void rev; return plugin.tempoService.getProjects(); }, [plugin, rev]);
+  const cycles: TempoCycle[] = useMemo(() => { void rev; return plugin.tempoService.getCycles(); }, [plugin, rev]);
   const activeCycle: TempoCycle | null = useMemo(
-    () => plugin.tempoService.getActiveCycle(),
+    () => { void rev; return plugin.tempoService.getActiveCycle(); },
     [plugin, rev]
   );
-  const canUndo = useMemo(() => plugin.tempoService.canUndo(), [plugin, rev]);
+  const canUndo = useMemo(() => { void rev; return plugin.tempoService.canUndo(); }, [plugin, rev]);
 
   const projectById = useMemo(() => {
     const map = new Map<string, TempoProject>();
@@ -264,6 +279,7 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
   }, [projects]);
 
   const visibleTasks: TempoTask[] = useMemo(() => {
+    void rev;
     if (view.kind === "vault-radar") return [];
     if (view.kind === "done") {
       return plugin.tempoService.getFilteredTasks({ kind: "done", search });
@@ -348,6 +364,7 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
 
   // Progress bar stats for current Tempo view
   const progressStats = useMemo(() => {
+    void rev;
     if (view.kind === "vault-radar") return null;
     if (view.kind === "project") {
       return plugin.tempoService.getProjectStats(view.projectId);
@@ -372,7 +389,7 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
   }, [view, counts, visibleTasks, plugin, rev]);
 
   // Handlers
-  const handleQuickAdd = async () => {
+  const handleQuickAdd = uiAction(async () => {
     const clean = quickTitle.trim();
     if (!clean) return;
     const targetBucket: TempoBucket =
@@ -393,12 +410,14 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
       projectId: targetProjectId,
       cycleId: targetCycleId,
     });
-    setQuickTitle("");
-    setQuickPriority(0);
+    if (!mountedRef.current) return;
+    // 保存期间继续输入的下一条任务不得被旧请求清空。
+    setQuickTitle((current) => current === quickTitle ? "" : current);
+    setQuickPriority((current) => current === quickPriority ? 0 : current);
     bumpTempo();
-  };
+  }, "Tempo 操作失败，请重试并确认更改已保存");
 
-  const handleCreateProject = async () => {
+  const handleCreateProject = uiAction(async () => {
     const clean = newProjName.trim();
     if (!clean) return;
     const proj = await plugin.tempoService.addProject(
@@ -407,78 +426,80 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
       undefined,
       newProjFolder.trim() || undefined
     );
-    setNewProjName("");
-    setNewProjFolder("");
+    if (!mountedRef.current) return;
+    setNewProjName((current) => current === newProjName ? "" : current);
+    setNewProjFolder((current) => current === newProjFolder ? "" : current);
     setShowProjCreator(false);
     setView({ kind: "project", projectId: proj.id });
     bumpTempo();
-  };
+  }, "Tempo 操作失败，请重试并确认更改已保存");
 
-  const handleCreateNextCycle = async () => {
+  const handleCreateNextCycle = uiAction(async () => {
     const next = await plugin.tempoService.createNextCycle(true);
     setView({ kind: "cycle", cycleId: next.id });
     bumpTempo();
-  };
+  }, "Tempo 操作失败，请重试并确认更改已保存");
 
-  const handleUndo = async () => {
+  const handleUndo = uiAction(async () => {
     if (await plugin.tempoService.undo()) {
       setExpandedTaskId(null);
       bumpTempo();
     }
-  };
+  }, "Tempo 操作失败，请重试并确认更改已保存");
 
-  const handleFocusTask = async (task: TempoTask) => {
+  const handleFocusTask = uiAction(async (task: TempoTask) => {
     const proj = task.projectId ? projectById.get(task.projectId) : undefined;
     if (task.status === "todo" || task.status === "waiting") {
       await plugin.tempoService.setStatus(task.id, "in_progress");
       bumpTempo();
     }
     plugin.focusTimer.start(task.title, undefined, 25, undefined, proj?.name);
-  };
+  }, "Tempo 操作失败，请重试并确认更改已保存");
 
-  const handlePinTempoToMit = async (task: TempoTask) => {
+  const handlePinTempoToMit = uiAction(async (task: TempoTask) => {
     await plugin.mitFileService.addMit(task.title, task.sourcePath);
     new Notice("已置顶并写入今日日记的「今日意图（MIT）」");
     await loadAll();
-  };
+  }, "Tempo 操作失败，请重试并确认更改已保存");
 
   // Today MIT handlers (100% file-backed)
-  const handleAddMit = async () => {
+  const handleAddMit = uiAction(async () => {
     if (!newMitText.trim()) return;
     await plugin.mitFileService.addMit(newMitText);
-    setNewMitText("");
+    if (!mountedRef.current) return;
+    setNewMitText((current) => current === newMitText ? "" : current);
     await loadAll();
-  };
+  }, "Tempo 操作失败，请重试并确认更改已保存");
 
-  const handleToggleMit = async (mit: FileMitItem) => {
+  const handleToggleMit = uiAction(async (mit: FileMitItem) => {
     const ok = await plugin.mitFileService.toggleMit(mit);
     if (ok && !mit.done) {
       await plugin.telemetryService.trackTaskCompleted();
     }
     await loadAll();
-  };
+  }, "Tempo 操作失败，请重试并确认更改已保存");
 
-  const handleRemoveMit = async (mit: FileMitItem) => {
+  const handleRemoveMit = uiAction(async (mit: FileMitItem) => {
     await plugin.mitFileService.removeMit(mit);
     await loadAll();
-  };
+  }, "Tempo 操作失败，请重试并确认更改已保存");
 
-  const handleReorderMit = async (index: number, delta: -1 | 1) => {
+  const handleReorderMit = uiAction(async (index: number, delta: -1 | 1) => {
     await plugin.mitFileService.reorderMit(mits, index, delta);
     await loadAll();
-  };
+  }, "Tempo 操作失败，请重试并确认更改已保存");
 
   // Vault Markdown Task Radar handlers (read-only text, write-back checkbox only)
-  const handleToggleVaultTask = async (task: VaultTask) => {
+  const handleToggleVaultTask = uiAction(async (task: VaultTask) => {
     const ok = await plugin.taskService.toggleTask(task);
     if (ok) {
       await plugin.telemetryService.trackTaskCompleted();
       new Notice(`已完成：${task.text.slice(0, 30)}`);
       await loadAll();
     }
-  };
+  }, "Tempo 操作失败，请重试并确认更改已保存");
 
-  const handleImportVaultTask = async (task: VaultTask) => {
+  const handleImportVaultTask = uiAction(async (task: VaultTask) => {
     const res = await plugin.tempoService.importVaultTask(task, "today");
     if (res.duplicate) {
       new Notice("该待办已在 Tempo 中，无需重复收入");
@@ -486,7 +507,23 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
       new Notice("已收入 Tempo「今天」清单");
       bumpTempo();
     }
-  };
+  }, "Tempo 操作失败，请重试并确认更改已保存");
+
+  const expandedTaskRef = useRef(expandedTaskId);
+  useEffect(() => {
+    expandedTaskRef.current = expandedTaskId;
+  }, [expandedTaskId]);
+  const handleAddSubtask = uiAction(async (task: TempoTask) => {
+    const text = newSubtaskText;
+    if (!text.trim()) return;
+    await plugin.tempoService.addSubtask(task.id, text);
+    if (!mountedRef.current) return;
+    // 已切换任务时，旧操作不能清空新任务的草稿。
+    if (expandedTaskRef.current === task.id) {
+      setNewSubtaskText((current) => current === text ? "" : current);
+    }
+    bumpTempo();
+  }, "Tempo 操作失败，请重试并确认更改已保存");
 
   const mitDoneCount = mits.filter((m) => m.done).length;
   const timerElapsedPct =
@@ -898,7 +935,7 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
                     双向同步至{" "}
                     <a
                       className="vp-inline-file-link"
-                      onClick={() => plugin.captureService.openOrCreateDailyNote(true)}
+                      onClick={uiAction(() => plugin.captureService.openOrCreateDailyNote(true), "操作失败，请重试并确认更改已保存")}
                     >
                       {mitFilePath || plugin.captureService.getDailyNotePath()}
                     </a>
@@ -908,13 +945,13 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
                   <button
                     type="button"
                     className="vp-btn vp-btn-xs"
-                    onClick={() =>
+                    onClick={uiAction(() =>
                       plugin.openAICopilot({
                         prompt:
                           "请结合我的今日待办与近期项目，帮我提炼今天最重要的 3 条核心意图（MIT）并说明优先级理由。",
                         autoSend: true,
                         attachMit: true,
-                      })
+                      }), "操作失败，请重试并确认更改已保存")
                     }
                     title="由 AI 副驾驶结合待办与项目提炼今日 3 条 MIT"
                   >
@@ -998,21 +1035,21 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
                     <button
                       type="button"
                       className="vp-btn vp-btn-xs vp-btn-primary"
-                      onClick={async () => {
+                      onClick={uiAction(async () => {
                         await plugin.mitFileService.carryOverYesterdayMits(yesterdayMits);
                         new Notice(`已将昨日 ${yesterdayMits.length} 件重点转入今日日记`);
                         await loadAll();
-                      }}
+                      }, "操作失败，请重试并确认更改已保存")}
                     >
                       转入今日
                     </button>
                     <button
                       type="button"
                       className="vp-btn vp-btn-xs"
-                      onClick={async () => {
+                      onClick={uiAction(async () => {
                         await plugin.mitFileService.dismissYesterdayRollover();
                         setYesterdayMits([]);
-                      }}
+                      }, "操作失败，请重试并确认更改已保存")}
                     >
                       忽略
                     </button>
@@ -1222,10 +1259,10 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
                           <button
                             type="button"
                             className={`vp-tempo-status-btn ${statusClass}`}
-                            onClick={async () => {
+                            onClick={uiAction(async () => {
                               await plugin.tempoService.cycleStatus(t.id);
                               bumpTempo();
-                            }}
+                            }, "操作失败，请重试并确认更改已保存")}
                             title="点击循环切换状态：待办 -> 进行中 -> 已完成"
                           >
                             <StatusRingSvg status={t.status} />
@@ -1234,10 +1271,10 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
                           <button
                             type="button"
                             className={`vp-tempo-prio-btn ${getPriorityClass(t.priority)}`}
-                            onClick={async () => {
+                            onClick={uiAction(async () => {
                               await plugin.tempoService.cyclePriority(t.id);
                               bumpTempo();
-                            }}
+                            }, "操作失败，请重试并确认更改已保存")}
                             title={`优先级：${PRIORITY_LABELS[t.priority]}（点击循环）`}
                           >
                             <PrioritySignalSvg priority={t.priority} />
@@ -1316,22 +1353,22 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
                               className="vp-input"
                               value={draftTitle}
                               onChange={(e) => setDraftTitle(e.target.value)}
-                              onBlur={async () => {
+                              onBlur={uiAction(async () => {
                                 if (draftTitle.trim() && draftTitle.trim() !== t.title) {
                                   await plugin.tempoService.updateTask(t.id, {
                                     title: draftTitle.trim(),
                                   });
                                   bumpTempo();
                                 }
-                              }}
-                              onKeyDown={async (e) => {
+                              }, "操作失败，请重试并确认更改已保存")}
+                              onKeyDown={uiAction(async (e: React.KeyboardEvent<HTMLInputElement>) => {
                                 if (e.key === "Enter" && draftTitle.trim()) {
                                   await plugin.tempoService.updateTask(t.id, {
                                     title: draftTitle.trim(),
                                   });
                                   bumpTempo();
                                 }
-                              }}
+                              }, "操作失败，请重试并确认更改已保存")}
                             />
 
                             <textarea
@@ -1340,14 +1377,14 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
                               placeholder="添加补充说明或执行步骤备注…"
                               value={draftNotes}
                               onChange={(e) => setDraftNotes(e.target.value)}
-                              onBlur={async () => {
+                              onBlur={uiAction(async () => {
                                 if ((draftNotes || "") !== (t.notes || "")) {
                                   await plugin.tempoService.updateTask(t.id, {
                                     notes: draftNotes,
                                   });
                                   bumpTempo();
                                 }
-                              }}
+                              }, "操作失败，请重试并确认更改已保存")}
                             />
 
                             <div className="vp-tempo-detail-grid">
@@ -1356,12 +1393,12 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
                                 <select
                                   className="vp-select"
                                   value={t.bucket}
-                                  onChange={async (e) => {
+                                  onChange={uiAction(async (e: React.ChangeEvent<HTMLSelectElement>) => {
                                     await plugin.tempoService.updateTask(t.id, {
                                       bucket: e.target.value as TempoBucket,
                                     });
                                     bumpTempo();
-                                  }}
+                                  }, "操作失败，请重试并确认更改已保存")}
                                 >
                                   {(Object.keys(BUCKET_LABELS) as TempoBucket[]).map((bk) => (
                                     <option key={bk} value={bk}>
@@ -1376,12 +1413,12 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
                                 <select
                                   className="vp-select"
                                   value={t.projectId ?? ""}
-                                  onChange={async (e) => {
+                                  onChange={uiAction(async (e: React.ChangeEvent<HTMLSelectElement>) => {
                                     await plugin.tempoService.updateTask(t.id, {
                                       projectId: e.target.value || undefined,
                                     });
                                     bumpTempo();
-                                  }}
+                                  }, "操作失败，请重试并确认更改已保存")}
                                 >
                                   <option value="">未分配项目</option>
                                   {projects.map((p) => (
@@ -1397,12 +1434,12 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
                                 <select
                                   className="vp-select"
                                   value={t.cycleId ?? ""}
-                                  onChange={async (e) => {
+                                  onChange={uiAction(async (e: React.ChangeEvent<HTMLSelectElement>) => {
                                     await plugin.tempoService.updateTask(t.id, {
                                       cycleId: e.target.value || undefined,
                                     });
                                     bumpTempo();
-                                  }}
+                                  }, "操作失败，请重试并确认更改已保存")}
                                 >
                                   <option value="">不归属周期</option>
                                   {cycles.map((c) => (
@@ -1419,12 +1456,12 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
                                   type="date"
                                   className="vp-input"
                                   value={t.dueDate ?? ""}
-                                  onChange={async (e) => {
+                                  onChange={uiAction(async (e: React.ChangeEvent<HTMLInputElement>) => {
                                     await plugin.tempoService.updateTask(t.id, {
                                       dueDate: e.target.value || undefined,
                                     });
                                     bumpTempo();
-                                  }}
+                                  }, "操作失败，请重试并确认更改已保存")}
                                 />
                               </div>
 
@@ -1433,12 +1470,12 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
                                 <select
                                   className="vp-select"
                                   value={t.priority}
-                                  onChange={async (e) => {
+                                  onChange={uiAction(async (e: React.ChangeEvent<HTMLSelectElement>) => {
                                     await plugin.tempoService.updateTask(t.id, {
                                       priority: Number(e.target.value) as TempoPriority,
                                     });
                                     bumpTempo();
-                                  }}
+                                  }, "操作失败，请重试并确认更改已保存")}
                                 >
                                   {([0, 1, 2, 3] as TempoPriority[]).map((p) => (
                                     <option key={p} value={p}>
@@ -1453,13 +1490,13 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
                                 <select
                                   className="vp-select"
                                   value={t.status}
-                                  onChange={async (e) => {
+                                  onChange={uiAction(async (e: React.ChangeEvent<HTMLSelectElement>) => {
                                     await plugin.tempoService.setStatus(
                                       t.id,
                                       e.target.value as TempoTaskStatus
                                     );
                                     bumpTempo();
-                                  }}
+                                  }, "操作失败，请重试并确认更改已保存")}
                                 >
                                   <option value="todo">待办</option>
                                   <option value="in_progress">进行中</option>
@@ -1477,10 +1514,10 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
                                     type="checkbox"
                                     className="vp-mit-check"
                                     checked={sub.done}
-                                    onChange={async () => {
+                                    onChange={uiAction(async () => {
                                       await plugin.tempoService.toggleSubtask(t.id, sub.id);
                                       bumpTempo();
-                                    }}
+                                    }, "操作失败，请重试并确认更改已保存")}
                                   />
                                   <span
                                     className={`vp-row-title ${sub.done ? "is-done" : ""}`}
@@ -1495,10 +1532,10 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
                                   <button
                                     type="button"
                                     className="vp-icon-btn"
-                                    onClick={async () => {
+                                    onClick={uiAction(async () => {
                                       await plugin.tempoService.deleteSubtask(t.id, sub.id);
                                       bumpTempo();
-                                    }}
+                                    }, "操作失败，请重试并确认更改已保存")}
                                     title="删除子任务"
                                   >
                                     <Icon name="x" size={11} />
@@ -1513,22 +1550,15 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
                                   placeholder="添加子任务，按 Enter 确认…"
                                   value={newSubtaskText}
                                   onChange={(e) => setNewSubtaskText(e.target.value)}
-                                  onKeyDown={async (e) => {
-                                    if (e.key === "Enter" && newSubtaskText.trim()) {
-                                      await plugin.tempoService.addSubtask(t.id, newSubtaskText);
-                                      setNewSubtaskText("");
-                                      bumpTempo();
-                                    }
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") handleAddSubtask(t);
                                   }}
                                 />
                                 <button
                                   type="button"
                                   className="vp-btn vp-btn-xs"
-                                  onClick={async () => {
-                                    if (!newSubtaskText.trim()) return;
-                                    await plugin.tempoService.addSubtask(t.id, newSubtaskText);
-                                    setNewSubtaskText("");
-                                    bumpTempo();
+                                  onClick={() => {
+                                    handleAddSubtask(t);
                                   }}
                                 >
                                   <Icon name="plus" size={11} />
@@ -1560,11 +1590,11 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
                               <button
                                 type="button"
                                 className="vp-btn vp-btn-xs vp-btn-danger"
-                                onClick={async () => {
+                                onClick={uiAction(async () => {
                                   await plugin.tempoService.deleteTask(t.id);
                                   setExpandedTaskId(null);
                                   bumpTempo();
-                                }}
+                                }, "操作失败，请重试并确认更改已保存")}
                               >
                                 <Icon name="trash-2" size={11} />
                                 <span>删除任务</span>
@@ -1636,11 +1666,11 @@ export const TempoPanel: React.FC<TempoPanelProps> = ({
                           <button
                             type="button"
                             className="vp-btn vp-btn-xs"
-                            onClick={async () => {
+                            onClick={uiAction(async () => {
                               await plugin.mitFileService.addMit(t.text, t.filePath);
                               new Notice("已置顶并写入今日日记的「今日意图（MIT）」");
                               await loadAll();
-                            }}
+                            }, "操作失败，请重试并确认更改已保存")}
                             title="置顶并写入今日核心意图 (MIT)"
                           >
                             <Icon name="pin" size={11} />

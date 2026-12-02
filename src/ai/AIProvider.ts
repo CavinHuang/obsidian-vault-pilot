@@ -2,9 +2,10 @@ import { Notice, requestUrl } from "obsidian";
 import { spawn } from "child_process";
 import * as fs from "fs";
 import { StringDecoder } from "string_decoder";
+import { setTimeout as setNodeTimeout, clearTimeout as clearNodeTimeout } from "node:timers";
 import { AI_PROVIDER_PRESETS, DEFAULT_AI_SYSTEM_PROMPT } from "../settings/defaults";
 import { AIBackendType, AISettings } from "../settings/types";
-import { sanitizeTextForAI } from "./SecretFilter";
+import { AI_SECRET_PLACEHOLDER, sanitizeTextForAI } from "./SecretFilter";
 
 export interface AIProviderChatMessage {
   role: "system" | "user" | "assistant";
@@ -29,9 +30,8 @@ export interface AITestConnectionResult {
 }
 
 function isAbortError(err: unknown): boolean {
-  if (!err || typeof err !== "object") return false;
-  const e = err as { name?: string; message?: string };
-  return e.name === "AbortError" || /aborted|已停止生成/i.test(String(e.message ?? ""));
+  const e = recordOf(err);
+  return e?.name === "AbortError" || (typeof e?.message === "string" && /aborted|已停止生成/i.test(e.message));
 }
 
 function makeAbortError(): Error {
@@ -59,24 +59,73 @@ function inferOpenAIProviderName(baseUrl: string): string {
 }
 
 function formatErrorMessage(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  return String(err ?? "未知错误");
+  const message = err instanceof Error ? err.message : firstText(err, recordOf(err)?.message);
+  return safeErrorText(message || "未知错误");
 }
 
-function extractHttpError(status: number, rawBody: string): Error {
-  let detail = rawBody.trim().slice(0, 260);
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function recordOf(value: unknown): Record<string, unknown> | undefined {
+  return isRecord(value) ? value : undefined;
+}
+
+function firstRecord(value: unknown): Record<string, unknown> | undefined {
+  return Array.isArray(value) ? recordOf(value[0]) : undefined;
+}
+
+function firstText(...values: unknown[]): string | undefined {
+  return values.find((value): value is string => typeof value === "string" && value.trim().length > 0);
+}
+
+function parseJsonRecord(raw: string): Record<string, unknown> | undefined {
   try {
-    const parsed = JSON.parse(rawBody);
-    const msg =
-      parsed?.error?.message ??
-      parsed?.message ??
-      parsed?.detail ??
-      (typeof parsed?.error === "string" ? parsed.error : undefined);
-    if (msg) detail = String(msg);
+    const value: unknown = JSON.parse(raw);
+    return recordOf(value);
   } catch {
-    // keep raw snippet
+    // 坏 JSON 帧不应中断后续完整分片，也不能把含凭据的解析原文回显给用户。
+    return undefined;
   }
-  return new Error(`API 请求失败 (HTTP ${status})：${detail || "请检查接口地址、密钥或模型名称"}`);
+}
+
+function responseRecord(response: { readonly json: unknown }): Record<string, unknown> | undefined {
+  try {
+    return recordOf(response.json);
+  } catch {
+    throw new Error("AI 接口未返回有效 JSON，请检查接口地址与服务状态");
+  }
+}
+
+function errorDetail(payload: Record<string, unknown> | undefined): string | undefined {
+  const error = recordOf(payload?.error);
+  return firstText(error?.message, error?.errorMessage, payload?.message, payload?.detail, payload?.error);
+}
+
+function safeErrorText(text: string, apiKey?: string): string {
+  // 供应商和 CLI 错误可能回显密钥；先精确屏蔽当前凭据，再复用通用脱敏规则。
+  const key = apiKey?.trim();
+  return sanitizeTextForAI(key ? text.split(key).join(AI_SECRET_PLACEHOLDER) : text).sanitized;
+}
+
+function extractHttpError(status: number, rawBody: string, apiKey?: string): Error {
+  const detail = errorDetail(parseJsonRecord(rawBody));
+  return new Error(`API 请求失败 (HTTP ${status})：${detail ? safeErrorText(detail, apiKey).slice(0, 260) : "请检查接口地址、密钥或模型名称"}`);
+}
+
+function throwStreamError(payload: Record<string, unknown>, label: string, apiKey?: string): void {
+  if (payload.error != null || payload.type === "error") {
+    throw new Error(`${label} 流式输出失败：${safeErrorText(errorDetail(payload) || "服务返回错误事件", apiKey)}`);
+  }
+}
+
+function geminiText(payload: Record<string, unknown> | undefined): string {
+  const parts = recordOf(firstRecord(payload?.candidates)?.content)?.parts;
+  if (!Array.isArray(parts)) return "";
+  return parts.map((part) => {
+    const text = recordOf(part)?.text;
+    return typeof text === "string" ? text : "";
+  }).join("");
 }
 
 function normalizeAlternatingMessages(
@@ -119,20 +168,17 @@ interface NdjsonParsedEvent {
 
 function extractTextFromContentBlocks(blocks: unknown): string {
   if (!Array.isArray(blocks)) return "";
-  return blocks
-    .filter(
-      (b): b is { type?: string; text?: string } =>
-        Boolean(b && typeof b === "object" && (b as { type?: string }).type === "text")
-    )
-    .map((b) => (typeof b.text === "string" ? b.text : ""))
-    .join("");
+  return blocks.map((block) => {
+    const value = recordOf(block);
+    return value?.type === "text" && typeof value.text === "string" ? value.text : "";
+  }).join("");
 }
 
 function parsePiNdjsonEvent(ev: Record<string, unknown>): NdjsonParsedEvent {
   const type = ev.type;
   if (type === "message_update") {
-    const ame = ev.assistantMessageEvent as Record<string, unknown> | undefined;
-    if (!ame || typeof ame !== "object") return {};
+    const ame = recordOf(ev.assistantMessageEvent);
+    if (!ame) return {};
     if (ame.type === "text_delta" && typeof ame.delta === "string" && ame.delta.length > 0) {
       return { delta: ame.delta };
     }
@@ -140,16 +186,16 @@ function parsePiNdjsonEvent(ev: Record<string, unknown>): NdjsonParsedEvent {
       return { fallbackText: ame.content };
     }
     if (ame.type === "error") {
-      const errObj = ame.error as Record<string, unknown> | undefined;
+      const errObj = recordOf(ame.error);
       return {
-        error: String(errObj?.errorMessage ?? errObj?.message ?? ame.reason ?? "Pi 流式输出异常"),
+        error: firstText(errObj?.errorMessage, errObj?.message, ame.reason) || "Pi 流式输出异常",
       };
     }
     return {};
   }
 
   if (type === "message_end" || type === "turn_end") {
-    const msg = ev.message as Record<string, unknown> | undefined;
+    const msg = recordOf(ev.message);
     if (msg && msg.role === "assistant") {
       if (typeof msg.errorMessage === "string" && msg.errorMessage.trim()) {
         return { error: msg.errorMessage.trim() };
@@ -161,10 +207,10 @@ function parsePiNdjsonEvent(ev: Record<string, unknown>): NdjsonParsedEvent {
   }
 
   if (type === "agent_end" && Array.isArray(ev.messages)) {
-    const msgs = ev.messages as Record<string, unknown>[];
+    const msgs: unknown[] = ev.messages;
     for (let i = msgs.length - 1; i >= 0; i--) {
-      const m = msgs[i];
-      if (m && m.role === "assistant") {
+      const m = recordOf(msgs[i]);
+      if (m?.role === "assistant") {
         const text = extractTextFromContentBlocks(m.content);
         if (text.trim()) return { fallbackText: text };
       }
@@ -173,7 +219,7 @@ function parsePiNdjsonEvent(ev: Record<string, unknown>): NdjsonParsedEvent {
   }
 
   if (type === "error") {
-    return { error: String(ev.message ?? ev.error ?? "Pi 执行失败") };
+    return { error: errorDetail(ev) || "Pi 执行失败" };
   }
 
   return {};
@@ -182,9 +228,9 @@ function parsePiNdjsonEvent(ev: Record<string, unknown>): NdjsonParsedEvent {
 function parseClaudeNdjsonEvent(ev: Record<string, unknown>): NdjsonParsedEvent {
   const type = ev.type;
   if (type === "stream_event") {
-    const inner = ev.event as Record<string, unknown> | undefined;
+    const inner = recordOf(ev.event);
     if (inner?.type === "content_block_delta") {
-      const deltaObj = inner.delta as Record<string, unknown> | undefined;
+      const deltaObj = recordOf(inner.delta);
       if (
         deltaObj?.type === "text_delta" &&
         typeof deltaObj.text === "string" &&
@@ -197,15 +243,16 @@ function parseClaudeNdjsonEvent(ev: Record<string, unknown>): NdjsonParsedEvent 
   }
 
   if (type === "assistant") {
-    const msg = ev.message as Record<string, unknown> | undefined;
+    const msg = recordOf(ev.message);
     const text = extractTextFromContentBlocks(msg?.content);
     if (text.trim()) return { fallbackText: text };
     return {};
   }
 
   if (type === "result") {
-    if (ev.is_error) {
-      return { error: String(ev.result ?? "Claude Code CLI 返回错误") };
+    if (ev.is_error !== undefined && typeof ev.is_error !== "boolean") return {};
+    if (ev.is_error === true) {
+      return { error: firstText(ev.result) || "Claude Code CLI 返回错误" };
     }
     if (typeof ev.result === "string" && ev.result.trim()) {
       return { fallbackText: ev.result };
@@ -214,8 +261,7 @@ function parseClaudeNdjsonEvent(ev: Record<string, unknown>): NdjsonParsedEvent 
   }
 
   if (type === "error") {
-    const errObj = ev.error as Record<string, unknown> | undefined;
-    return { error: String(errObj?.message ?? ev.message ?? "Claude Code CLI 执行失败") };
+    return { error: errorDetail(ev) || "Claude Code CLI 执行失败" };
   }
 
   return {};
@@ -716,7 +762,7 @@ export class AIProvider {
       let settled = false;
 
       const cleanup = () => {
-        clearTimeout(timer);
+        clearNodeTimeout(timer);
         if (signal && onAbort) {
           signal.removeEventListener("abort", onAbort);
         }
@@ -738,7 +784,7 @@ export class AIProvider {
         signal.addEventListener("abort", onAbort, { once: true });
       }
 
-      const timer = setTimeout(() => {
+      const timer = setNodeTimeout(() => {
         if (settled) return;
         settled = true;
         cleanup();
@@ -766,7 +812,7 @@ export class AIProvider {
         if (settled) return;
         settled = true;
         cleanup();
-        reject(new Error(`${label} 启动失败：${err.message}`));
+        reject(new Error(`${label} 启动失败：${safeErrorText(err.message)}`));
       });
 
       child.on("close", (code) => {
@@ -784,7 +830,7 @@ export class AIProvider {
         } else if (stdout.trim() && signal?.aborted) {
           reject(makeAbortError());
         } else {
-          reject(new Error(stderr.trim() || `${label} 退出码 ${code}`));
+          reject(new Error(safeErrorText(stderr.trim()) || `${label} 退出码 ${code}`));
         }
       });
 
@@ -851,8 +897,9 @@ export class AIProvider {
         } catch {
           return;
         }
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
-        const res = parseEvent(parsed as Record<string, unknown>);
+        const event = recordOf(parsed);
+        if (!event) return;
+        const res = parseEvent(event);
         if (res.delta) {
           streamedText += res.delta;
           onChunk(res.delta);
@@ -866,7 +913,7 @@ export class AIProvider {
       };
 
       const cleanup = () => {
-        clearTimeout(timer);
+        clearNodeTimeout(timer);
         if (signal && onAbort) {
           signal.removeEventListener("abort", onAbort);
         }
@@ -888,7 +935,7 @@ export class AIProvider {
         signal.addEventListener("abort", onAbort, { once: true });
       }
 
-      const timer = setTimeout(() => {
+      const timer = setNodeTimeout(() => {
         if (settled) return;
         settled = true;
         cleanup();
@@ -919,7 +966,7 @@ export class AIProvider {
         if (settled) return;
         settled = true;
         cleanup();
-        reject(new Error(`${label} 启动失败：${err.message}`));
+        reject(new Error(`${label} 启动失败：${safeErrorText(err.message)}`));
       });
 
       child.on("close", (code) => {
@@ -949,7 +996,7 @@ export class AIProvider {
           resolve(cleanFallback);
           return;
         }
-        reject(new Error(streamError || stderr.trim() || `${label} 退出码 ${code}`));
+        reject(new Error(safeErrorText(streamError || stderr.trim()) || `${label} 退出码 ${code}`));
       });
 
       child.stdin.write(promptText, "utf8");
@@ -990,11 +1037,12 @@ export class AIProvider {
     if (res.status < 200 || res.status >= 300) {
       throw extractHttpError(res.status, res.text ?? "");
     }
-    const content = res.json?.message?.content;
-    if (!content) {
+    const data = responseRecord(res);
+    const content = recordOf(data?.message)?.content;
+    if (typeof content !== "string" || !content.trim()) {
       throw new Error("Ollama 未返回有效文本");
     }
-    return String(content).trim();
+    return content.trim();
   }
 
   private async runOllamaStream(
@@ -1050,6 +1098,18 @@ export class AIProvider {
     let buffer = "";
     let full = "";
 
+    const consumeLine = (line: string) => {
+      if (signal?.aborted) throw makeAbortError();
+      const data = parseJsonRecord(line.trim());
+      if (!data) return;
+      throwStreamError(data, "Ollama");
+      const delta = recordOf(data.message)?.content;
+      if (typeof delta === "string" && delta.length > 0) {
+        full += delta;
+        onChunk(delta);
+      }
+    };
+
     try {
       while (true) {
         if (signal?.aborted) {
@@ -1061,34 +1121,12 @@ export class AIProvider {
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split("\n");
         buffer = lines.pop() ?? "";
-        for (const rawLine of lines) {
-          const line = rawLine.trim();
-          if (!line) continue;
-          try {
-            const parsed = JSON.parse(line);
-            const delta = parsed?.message?.content;
-            if (typeof delta === "string" && delta.length > 0) {
-              full += delta;
-              onChunk(delta);
-            }
-          } catch {
-            // ignore partial NDJSON line
-          }
-        }
+        for (const rawLine of lines) consumeLine(rawLine);
       }
-      if (buffer.trim()) {
-        try {
-          const parsed = JSON.parse(buffer.trim());
-          const delta = parsed?.message?.content;
-          if (typeof delta === "string" && delta.length > 0) {
-            full += delta;
-            onChunk(delta);
-          }
-        } catch {
-          // ignore
-        }
-      }
+      buffer += decoder.decode();
+      if (buffer.trim()) consumeLine(buffer);
     } catch (err) {
+      await reader.cancel().catch(() => {});
       if (isAbortError(err) || signal?.aborted) throw makeAbortError();
       throw err;
     } finally {
@@ -1135,14 +1173,15 @@ export class AIProvider {
     });
 
     if (res.status < 200 || res.status >= 300) {
-      throw extractHttpError(res.status, res.text ?? "");
+      throw extractHttpError(res.status, res.text ?? "", cfg.openaiApiKey);
     }
 
-    const content = res.json?.choices?.[0]?.message?.content;
-    if (!content) {
+    const data = responseRecord(res);
+    const content = recordOf(firstRecord(data?.choices)?.message)?.content;
+    if (typeof content !== "string" || !content.trim()) {
       throw new Error("AI 接口未返回有效文本");
     }
-    return String(content).trim();
+    return content.trim();
   }
 
   private async runOpenAIStream(
@@ -1183,7 +1222,7 @@ export class AIProvider {
 
     if (!response.ok) {
       const errText = await response.text().catch(() => "");
-      throw extractHttpError(response.status, errText);
+      throw extractHttpError(response.status, errText, cfg.openaiApiKey);
     }
 
     if (!response.body) {
@@ -1193,10 +1232,9 @@ export class AIProvider {
       return full;
     }
 
-    return this.consumeSseStream(response.body, signal, (dataStr) => {
-      if (dataStr === "[DONE]") return "";
-      const parsed = JSON.parse(dataStr);
-      const delta = parsed?.choices?.[0]?.delta?.content;
+    return this.consumeSseStream(response.body, signal, (data) => {
+      throwStreamError(data, "OpenAI", cfg.openaiApiKey);
+      const delta = recordOf(firstRecord(data.choices)?.delta)?.content;
       if (typeof delta === "string" && delta.length > 0) {
         onChunk(delta);
         return delta;
@@ -1243,14 +1281,11 @@ export class AIProvider {
     });
 
     if (res.status < 200 || res.status >= 300) {
-      throw extractHttpError(res.status, res.text ?? "");
+      throw extractHttpError(res.status, res.text ?? "", cfg.anthropicApiKey);
     }
 
-    const blocks = Array.isArray(res.json?.content) ? res.json.content : [];
-    const text = blocks
-      .filter((b: { type?: string; text?: string }) => b?.type === "text" && typeof b.text === "string")
-      .map((b: { text: string }) => b.text)
-      .join("");
+    const data = responseRecord(res);
+    const text = extractTextFromContentBlocks(data?.content);
     if (!text.trim()) {
       throw new Error("Anthropic 接口未返回有效文本");
     }
@@ -1293,7 +1328,7 @@ export class AIProvider {
 
     if (!response.ok) {
       const errText = await response.text().catch(() => "");
-      throw extractHttpError(response.status, errText);
+      throw extractHttpError(response.status, errText, cfg.anthropicApiKey);
     }
 
     if (!response.body) {
@@ -1303,15 +1338,12 @@ export class AIProvider {
       return full;
     }
 
-    return this.consumeSseStream(response.body, signal, (dataStr) => {
-      const parsed = JSON.parse(dataStr);
-      if (
-        parsed?.type === "content_block_delta" &&
-        parsed?.delta?.type === "text_delta" &&
-        typeof parsed.delta.text === "string"
-      ) {
-        onChunk(parsed.delta.text);
-        return parsed.delta.text;
+    return this.consumeSseStream(response.body, signal, (data) => {
+      throwStreamError(data, "Anthropic", cfg.anthropicApiKey);
+      const delta = recordOf(data.delta);
+      if (data.type === "content_block_delta" && delta?.type === "text_delta" && typeof delta.text === "string") {
+        onChunk(delta.text);
+        return delta.text;
       }
       return "";
     });
@@ -1366,13 +1398,10 @@ export class AIProvider {
     });
 
     if (res.status < 200 || res.status >= 300) {
-      throw extractHttpError(res.status, res.text ?? "");
+      throw extractHttpError(res.status, res.text ?? "", cfg.geminiApiKey);
     }
 
-    const parts = res.json?.candidates?.[0]?.content?.parts;
-    const text = Array.isArray(parts)
-      ? parts.map((p: { text?: string }) => (typeof p?.text === "string" ? p.text : "")).join("")
-      : "";
+    const text = geminiText(responseRecord(res));
     if (!text.trim()) {
       throw new Error("Gemini 接口未返回有效文本");
     }
@@ -1409,7 +1438,7 @@ export class AIProvider {
 
     if (!response.ok) {
       const errText = await response.text().catch(() => "");
-      throw extractHttpError(response.status, errText);
+      throw extractHttpError(response.status, errText, cfg.geminiApiKey);
     }
 
     if (!response.body) {
@@ -1419,13 +1448,9 @@ export class AIProvider {
       return full;
     }
 
-    return this.consumeSseStream(response.body, signal, (dataStr) => {
-      const parsed = JSON.parse(dataStr);
-      const parts = parsed?.candidates?.[0]?.content?.parts;
-      if (!Array.isArray(parts)) return "";
-      const text = parts
-        .map((p: { text?: string }) => (typeof p?.text === "string" ? p.text : ""))
-        .join("");
+    return this.consumeSseStream(response.body, signal, (data) => {
+      throwStreamError(data, "Gemini", cfg.geminiApiKey);
+      const text = geminiText(data);
       if (text) {
         onChunk(text);
         return text;
@@ -1440,12 +1465,25 @@ export class AIProvider {
   private async consumeSseStream(
     stream: ReadableStream<Uint8Array>,
     signal: AbortSignal | undefined,
-    extractDelta: (dataPayload: string) => string
+    extractDelta: (dataPayload: Record<string, unknown>) => string
   ): Promise<string> {
     const reader = stream.getReader();
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
     let full = "";
+
+    const consumeLine = (rawLine: string) => {
+      if (signal?.aborted) throw makeAbortError();
+      const line = rawLine.replace(/\r$/, "").trim();
+      if (!line.startsWith("data:")) return;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === "[DONE]") return;
+      const data = parseJsonRecord(payload);
+      if (!data) return;
+      // 只忽略坏 JSON/未知帧；供应商错误事件不能被当作 keepalive 吞掉。
+      const delta = extractDelta(data);
+      if (delta) full += delta;
+    };
 
     try {
       while (true) {
@@ -1459,32 +1497,12 @@ export class AIProvider {
         const lines = buffer.split("\n");
         buffer = lines.pop() ?? "";
 
-        for (const rawLine of lines) {
-          const line = rawLine.replace(/\r$/, "").trim();
-          if (!line || !line.startsWith("data:")) continue;
-          const payload = line.slice(5).trim();
-          if (!payload || payload === "[DONE]") continue;
-          try {
-            const delta = extractDelta(payload);
-            if (delta) full += delta;
-          } catch {
-            // ignore partial/keepalive frames
-          }
-        }
+        for (const rawLine of lines) consumeLine(rawLine);
       }
-      const tail = buffer.replace(/\r$/, "").trim();
-      if (tail.startsWith("data:")) {
-        const payload = tail.slice(5).trim();
-        if (payload && payload !== "[DONE]") {
-          try {
-            const delta = extractDelta(payload);
-            if (delta) full += delta;
-          } catch {
-            // ignore
-          }
-        }
-      }
+      buffer += decoder.decode();
+      if (buffer.trim()) consumeLine(buffer);
     } catch (err) {
+      await reader.cancel().catch(() => {});
       if (isAbortError(err) || signal?.aborted) throw makeAbortError();
       throw err;
     } finally {

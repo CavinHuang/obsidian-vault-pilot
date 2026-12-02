@@ -1,3 +1,4 @@
+import { uiAction } from "../../utils/uiAction";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type VaultPilotPlugin from "../../main";
 import { CaptureTypeId } from "../../settings/types";
@@ -20,7 +21,7 @@ interface SlashCommandItem {
   hint: string;
   icon: string;
   group: "views" | "tools";
-  run: () => void | Promise<void>;
+  run: () => void | Promise<unknown>;
 }
 
 const CAPTURE_META: Record<CaptureTypeId, { label: string; icon: string; prefix: string }> = {
@@ -122,7 +123,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
         icon: "sparkles",
         group: "views",
         run: () => {
-          plugin.openAICopilot({ attachActiveNote: true });
+          return plugin.openAICopilot({ attachActiveNote: true });
         },
       },
       {
@@ -132,7 +133,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
         icon: "cpu",
         group: "views",
         run: () => {
-          plugin.openAICopilot({ initialTab: "agents" });
+          return plugin.openAICopilot({ initialTab: "agents" });
         },
       },
       {
@@ -142,7 +143,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
         icon: "folder-input",
         group: "tools",
         run: () => {
-          plugin.openFilingAdvisorForPath();
+          return plugin.openFilingAdvisorForPath();
         },
       },
       {
@@ -152,7 +153,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
         icon: "file-x-2",
         group: "views",
         run: () => {
-          plugin.openInvalidFilesGovernance();
+          return plugin.openInvalidFilesGovernance();
         },
       },
       {
@@ -162,7 +163,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
         icon: "key-round",
         group: "views",
         run: () => {
-          plugin.openSecretVault();
+          return plugin.openSecretVault();
         },
       },
       {
@@ -172,7 +173,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
         icon: "mic",
         group: "tools",
         run: () => {
-          plugin.toggleAsrFloatingWindow();
+          return plugin.toggleAsrFloatingWindow();
         },
       },
       {
@@ -182,7 +183,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
         icon: "external-link",
         group: "tools",
         run: () => {
-          plugin.openAsrPopout();
+          return plugin.openAsrPopout();
         },
       },
       {
@@ -192,7 +193,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
         icon: "calendar",
         group: "views",
         run: () => {
-          plugin.captureService.openOrCreateDailyNote(true);
+          return plugin.captureService.openOrCreateDailyNote(true);
         },
       },
       {
@@ -226,7 +227,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
         icon: "sticky-note",
         group: "views",
         run: () => {
-          plugin.openMemoStreamView();
+          return plugin.openMemoStreamView();
         },
       },
       {
@@ -236,7 +237,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
         icon: "rss",
         group: "views",
         run: () => {
-          void plugin.openRssView();
+          return plugin.openRssView();
         },
       },
       {
@@ -262,7 +263,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
         icon: "mic",
         group: "tools",
         run: () => {
-          plugin.openAsrView();
+          return plugin.openAsrView();
         },
       },
       {
@@ -272,7 +273,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
         icon: "send",
         group: "tools",
         run: () => {
-          plugin.openWeChatPublisherView();
+          return plugin.openWeChatPublisherView();
         },
       },
       {
@@ -282,7 +283,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
         icon: "message-circle",
         group: "views",
         run: () => {
-          void plugin.openWXLinkView();
+          return plugin.openWXLinkView();
         },
       },
       {
@@ -292,7 +293,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
         icon: "inbox",
         group: "tools",
         run: () => {
-          void plugin.wxlinkService.openTodayInbox();
+          return plugin.wxlinkService.openTodayInbox();
         },
       },
       {
@@ -302,7 +303,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
         icon: "qr-code",
         group: "tools",
         run: () => {
-          plugin.wxlinkService.startLogin();
+          return plugin.wxlinkService.startLogin();
         },
       },
       {
@@ -320,7 +321,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
         icon: "bar-chart-2",
         group: "tools",
         run: () => {
-          plugin.digestGenerator.generateWeeklyDigest(plugin.aiProvider.isConfigured());
+          return plugin.digestGenerator.generateWeeklyDigest(plugin.aiProvider.isConfigured());
         },
       },
       {
@@ -340,7 +341,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
         icon: "image",
         group: "tools",
         run: () => {
-          plugin.cycleHeroBanner();
+          return plugin.cycleHeroBanner();
         },
       },
       {
@@ -352,7 +353,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
         run: async () => {
           plugin.settings.readingTheme.enabled = !plugin.settings.readingTheme.enabled;
           await plugin.saveSettings();
-          plugin.applyReadingTheme();
+          return plugin.applyReadingTheme();
         },
       },
       {
@@ -434,21 +435,22 @@ export const OmniBar: React.FC<OmniBarProps> = ({
     focusInput();
   };
 
-  const executeAiAsk = async (promptText: string, attachMit = false) => {
+  const executeAiAsk = uiAction(async (promptText: string, attachMit: boolean = false) => {
+    const submittedText = text;
     const clean = promptText.trim();
-    setText("");
-    setFocused(false);
     await plugin.openAICopilot({
       prompt: clean || undefined,
       autoSend: Boolean(clean),
       attachActiveNote: true,
       attachMit: attachMit || undefined,
     });
-  };
+    setText((current) => current === submittedText ? "" : current);
+    setFocused(false);
+  }, "操作失败，请重试并确认更改已保存");
 
-  const executeCapture = async (type: CaptureTypeId, body: string) => {
+  const executeCapture = uiAction(async (type: CaptureTypeId, body: string) => {
     if (!body) {
-      plugin.openQuickCapture(type);
+      await plugin.openQuickCapture(type);
       return;
     }
     const isUrl = /^https?:\/\//i.test(body);
@@ -459,12 +461,19 @@ export const OmniBar: React.FC<OmniBarProps> = ({
       url: isUrl ? body : undefined,
       openAfter: type === "idea" || type === "work",
     });
-    setText("");
+    setText((current) => current === text ? "" : current);
     setFocused(false);
     onCaptured();
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
-  const handleKeyDown = async (e: React.KeyboardEvent<HTMLInputElement>) => {
+  const executeCommand = uiAction(async (command: SlashCommandItem) => {
+    await command.run();
+    // 命令失败时保留输入，完成后也不清空用户在等待期间的新草稿。
+    setText((current) => current === text ? "" : current);
+    setFocused(false);
+  }, "操作失败，请重试并确认更改已保存");
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Escape") {
       setFocused(false);
       inputRef.current?.blur();
@@ -486,11 +495,11 @@ export const OmniBar: React.FC<OmniBarProps> = ({
       if (e.key === "Enter") {
         e.preventDefault();
         if (aiParsed.query) {
-          await executeAiAsk(aiParsed.query);
+          executeAiAsk(aiParsed.query);
         } else {
           const picked = AI_QUICK_PROMPTS[activeIdx];
-          if (picked) await executeAiAsk(picked.prompt, picked.attachMit);
-          else await executeAiAsk("");
+          if (picked) executeAiAsk(picked.prompt, picked.attachMit);
+          else executeAiAsk("");
         }
       }
       return;
@@ -507,9 +516,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
         e.preventDefault();
         const picked = filteredCommands[activeIdx];
         if (picked) {
-          setText("");
-          setFocused(false);
-          await picked.run();
+          executeCommand(picked);
         }
       }
       return;
@@ -518,7 +525,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
     if (parsed.isCapture) {
       if (e.key === "Enter") {
         e.preventDefault();
-        await executeCapture(parsed.type, parsed.body);
+        executeCapture(parsed.type, parsed.body);
       }
       return;
     }
@@ -532,11 +539,11 @@ export const OmniBar: React.FC<OmniBarProps> = ({
     } else if (e.key === "Enter") {
       e.preventDefault();
       if (!text.trim()) {
-        plugin.openQuickCapture();
+        uiAction(() => plugin.openQuickCapture(), "打开捕捉窗口失败，请重试")();
         return;
       }
       if (e.shiftKey || searchHits.length === 0) {
-        await executeCapture("memo", text.trim());
+        executeCapture("memo", text.trim());
       } else {
         const hit = searchHits[activeIdx] ?? searchHits[0];
         if (hit) {
@@ -760,9 +767,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
                           onMouseEnter={() => setActiveIdx(flatIdx)}
                           onMouseDown={(e) => {
                             e.preventDefault();
-                            setText("");
-                            setFocused(false);
-                            c.run();
+                            executeCommand(c);
                           }}
                         >
                           <Icon name={c.icon} size={14} className="vp-accent-icon" />
@@ -787,9 +792,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
                           onMouseEnter={() => setActiveIdx(flatIdx)}
                           onMouseDown={(e) => {
                             e.preventDefault();
-                            setText("");
-                            setFocused(false);
-                            c.run();
+                            executeCommand(c);
                           }}
                         >
                           <Icon name={c.icon} size={14} className="vp-accent-icon" />
@@ -832,9 +835,7 @@ export const OmniBar: React.FC<OmniBarProps> = ({
                   className="vp-omni-item"
                   onMouseDown={(e) => {
                     e.preventDefault();
-                    setText("");
-                    setFocused(false);
-                    c.run();
+                    executeCommand(c);
                   }}
                 >
                   <Icon name={c.icon} size={14} className="vp-accent-icon" />

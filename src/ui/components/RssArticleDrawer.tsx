@@ -70,6 +70,8 @@ export const RssArticleDrawer: React.FC<RssArticleDrawerProps> = ({
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const summaryRef = useRef<HTMLDivElement | null>(null);
   const activeItemIdRef = useRef<string | null>(null);
+  const itemRef = useRef(item);
+  useEffect(() => { itemRef.current = item; }, [item]);
 
   const [readingMode, setReadingMode] = useState<ReadingMode>("original");
   const [placement, setPlacement] = useState<DrawerPlacement>(() => loadInitialPlacement());
@@ -96,8 +98,11 @@ export const RssArticleDrawer: React.FC<RssArticleDrawerProps> = ({
     proxying: false,
   });
 
+  const itemId = item?.id ?? null;
+  const refererPage = item?.link || item?.channelUrl;
   useEffect(() => {
-    const id = item?.id || null;
+    const item = itemRef.current;
+    const id = itemId;
     activeItemIdRef.current = id;
 
     setReadingMode("original");
@@ -157,13 +162,16 @@ export const RssArticleDrawer: React.FC<RssArticleDrawerProps> = ({
         if (!cancelled && md) {
           setLocalBodyMarkdown(md);
         }
+      }).catch(() => {
+        // 本地正文读取失败时继续展示 RSS 摘要。
       });
     }
 
     return () => {
       cancelled = true;
+      activeItemIdRef.current = null;
     };
-  }, [item?.id, plugin.rssService]);
+  }, [itemId, plugin.rssService]);
 
   useEffect(() => {
     const raw = (item?.imageUrl || "").trim();
@@ -189,13 +197,17 @@ export const RssArticleDrawer: React.FC<RssArticleDrawerProps> = ({
       void plugin.rssService
         .fetchProxiedImageUrl(raw, item?.link || item?.channelUrl)
         .then((blobUrl) => {
-          heroProxyStateRef.current.proxying = false;
           if (cancelled) return;
+          heroProxyStateRef.current.proxying = false;
           if (blobUrl) {
             setHeroImgSrc(blobUrl);
           } else {
             setHeroImgStatus("failed");
           }
+        }).catch(() => {
+          if (cancelled) return;
+          heroProxyStateRef.current.proxying = false;
+          setHeroImgStatus("failed");
         });
       return () => {
         cancelled = true;
@@ -230,27 +242,29 @@ export const RssArticleDrawer: React.FC<RssArticleDrawerProps> = ({
 
   useEffect(() => {
     const el = bodyRef.current;
-    if (!el || !item) return;
+    if (!el || !itemId) return;
     el.empty();
     setSelectionBar(null);
     const comp = new Component();
     comp.load();
     let cancelled = false;
 
-    void MarkdownRenderer.render(plugin.app, displayedMarkdown, el, "", comp).then(() => {
-      if (cancelled || !bodyRef.current) return;
-      const refererPage = item.link || item.channelUrl;
+    // Renderer 无取消接口，先渲染到隔离节点，避免切换文章后旧任务写入新正文。
+    const renderedEl = el.ownerDocument.createElement("div");
+    void MarkdownRenderer.render(plugin.app, displayedMarkdown, renderedEl, "", comp).then(() => {
+      if (cancelled || bodyRef.current !== el) return;
+      el.replaceChildren(...Array.from(renderedEl.childNodes));
       bodyRef.current.querySelectorAll("img").forEach((imgEl) => {
         if (imgEl.closest(".vp-rss-img-frame")) return;
         const rawSrc = (imgEl.getAttribute("src") || imgEl.src || "").trim();
 
-        const frame = document.createElement("span");
+        const frame = el.ownerDocument.createElement("span");
         frame.className = "vp-rss-img-frame is-loading";
-        const placeholder = document.createElement("span");
+        const placeholder = el.ownerDocument.createElement("span");
         placeholder.className = "vp-rss-img-placeholder";
-        const spinner = document.createElement("span");
+        const spinner = el.ownerDocument.createElement("span");
         spinner.className = "vp-rss-img-spinner";
-        const label = document.createElement("span");
+        const label = el.ownerDocument.createElement("span");
         label.textContent = "图片加载中…";
         placeholder.append(spinner, label);
 
@@ -271,11 +285,11 @@ export const RssArticleDrawer: React.FC<RssArticleDrawerProps> = ({
           frame.classList.add("is-failed");
           placeholder.className = "vp-rss-img-failed";
           placeholder.textContent = "";
-          const msg = document.createElement("span");
+          const msg = el.ownerDocument.createElement("span");
           msg.textContent = "图片暂不可用";
           placeholder.appendChild(msg);
           if (/^https?:\/\//i.test(rawSrc)) {
-            const openLink = document.createElement("a");
+            const openLink = el.ownerDocument.createElement("a");
             openLink.href = rawSrc;
             openLink.target = "_blank";
             openLink.rel = "noopener noreferrer";
@@ -288,7 +302,7 @@ export const RssArticleDrawer: React.FC<RssArticleDrawerProps> = ({
           imgEl.referrerPolicy = "no-referrer";
         }
         imgEl.loading = "lazy";
-        imgEl.addEventListener("load", () => {
+        comp.registerDomEvent(imgEl, "load", () => {
           if (!cancelled) markLoaded();
         });
 
@@ -321,15 +335,18 @@ export const RssArticleDrawer: React.FC<RssArticleDrawerProps> = ({
               } else {
                 markFailed();
               }
+            }).catch(() => {
+              proxying = false;
+              markFailed();
             });
           };
 
-          imgEl.addEventListener("error", tryProxyFallback);
+          comp.registerDomEvent(imgEl, "error", tryProxyFallback);
           if (FORCE_PROXY_IMAGE_HOST_RE.test(rawSrc) || (imgEl.complete && imgEl.naturalWidth === 0)) {
             tryProxyFallback();
           }
         } else {
-          imgEl.addEventListener("error", markFailed, { once: true });
+          comp.registerDomEvent(imgEl, "error", markFailed, { once: true });
           if (imgEl.complete && imgEl.naturalWidth === 0) {
             markFailed();
           }
@@ -347,13 +364,15 @@ export const RssArticleDrawer: React.FC<RssArticleDrawerProps> = ({
         });
       });
       setTocItems(nextToc);
+    }).catch(() => {
+      if (!cancelled) new Notice("正文渲染失败，请重试");
     });
 
     return () => {
       cancelled = true;
       comp.unload();
     };
-  }, [item?.id, displayedMarkdown, plugin.app]);
+  }, [itemId, refererPage, displayedMarkdown, plugin.app, plugin.rssService]);
 
   useEffect(() => {
     const el = summaryRef.current;
@@ -361,8 +380,15 @@ export const RssArticleDrawer: React.FC<RssArticleDrawerProps> = ({
     el.empty();
     const comp = new Component();
     comp.load();
-    void MarkdownRenderer.render(plugin.app, aiSummary, el, "", comp);
+    let cancelled = false;
+    const renderedEl = el.ownerDocument.createElement("div");
+    void MarkdownRenderer.render(plugin.app, aiSummary, renderedEl, "", comp).then(() => {
+      if (!cancelled) el.replaceChildren(...Array.from(renderedEl.childNodes));
+    }).catch(() => {
+      if (!cancelled) new Notice("摘要渲染失败，请重试");
+    });
     return () => {
+      cancelled = true;
       comp.unload();
     };
   }, [aiSummary, plugin.app]);
@@ -1064,13 +1090,17 @@ export const RssArticleDrawer: React.FC<RssArticleDrawerProps> = ({
                           void plugin.rssService
                             .fetchProxiedImageUrl(rawUrl, item.link || item.channelUrl)
                             .then((blobUrl) => {
-                              heroProxyStateRef.current.proxying = false;
                               if (activeItemIdRef.current !== expectedItemId) return;
+                              heroProxyStateRef.current.proxying = false;
                               if (blobUrl) {
                                 setHeroImgSrc(blobUrl);
                               } else {
                                 setHeroImgStatus("failed");
                               }
+                            }).catch(() => {
+                              if (activeItemIdRef.current !== expectedItemId) return;
+                              heroProxyStateRef.current.proxying = false;
+                              setHeroImgStatus("failed");
                             });
                         }}
                       />

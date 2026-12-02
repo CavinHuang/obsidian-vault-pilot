@@ -1,5 +1,6 @@
+import { uiAction } from "../../utils/uiAction";
 import { Modal, Notice } from "obsidian";
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot, Root } from "react-dom/client";
 import type VaultPilotPlugin from "../../main";
 import {
@@ -141,7 +142,14 @@ const ManageModalBody: React.FC<ManageModalBodyProps> = ({ plugin, onClose }) =>
     return true;
   };
 
-  const handleAddFeed = async () => {
+  const mountedRef = useRef(false);
+  const testRequestRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  const handleAddFeed = () => {
     if (!selectedGroup) return;
     const url = newFeedUrl.trim();
     if (!url) {
@@ -155,7 +163,8 @@ const ManageModalBody: React.FC<ManageModalBodyProps> = ({ plugin, onClose }) =>
     }
   };
 
-  const handleSniffOrTestFeed = async (rawInput: string) => {
+  const handleSniffOrTestFeed = uiAction(async (rawInput: string) => {
+    const request = ++testRequestRef.current;
     const clean = rawInput.trim();
     if (!clean) return;
     setTestingUrl(clean);
@@ -164,12 +173,13 @@ const ManageModalBody: React.FC<ManageModalBodyProps> = ({ plugin, onClose }) =>
 
     try {
       const candidates = await plugin.rssService.discoverFeedsFromUrl(clean);
+      if (!mountedRef.current || request !== testRequestRef.current) return;
       setTestingUrl(null);
       if (candidates.length === 1) {
         const hit = candidates[0];
-        setNewFeedUrl(hit.url);
+        setNewFeedUrl((current) => current.trim() === clean ? hit.url : current);
         if (!newFeedTitle.trim() && hit.title) {
-          setNewFeedTitle(hit.title);
+          setNewFeedTitle((current) => current.trim() ? current : hit.title || "");
         }
         setTestResult({
           url: hit.url,
@@ -185,6 +195,7 @@ const ManageModalBody: React.FC<ManageModalBodyProps> = ({ plugin, onClose }) =>
         });
       }
     } catch (err) {
+      if (!mountedRef.current || request !== testRequestRef.current) return;
       setTestingUrl(null);
       setTestResult({
         url: clean,
@@ -192,14 +203,23 @@ const ManageModalBody: React.FC<ManageModalBodyProps> = ({ plugin, onClose }) =>
         message: `嗅探/测试失败：${err instanceof Error ? err.message : String(err)}`,
       });
     }
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
-  const handleTestExistingFeed = async (url: string) => {
+  const handleTestExistingFeed = uiAction(async (url: string) => {
+    const request = ++testRequestRef.current;
     const clean = url.trim();
     if (!clean) return;
     setTestingUrl(clean);
     setTestResult(null);
-    const res = await plugin.rssService.testFeedUrl(clean);
+    let res;
+    try {
+      res = await plugin.rssService.testFeedUrl(clean);
+    } catch (err) {
+      if (!mountedRef.current || request !== testRequestRef.current) return;
+      setTestingUrl(null);
+      throw err;
+    }
+    if (!mountedRef.current || request !== testRequestRef.current) return;
     setTestingUrl(null);
     if (res.ok) {
       setTestResult({
@@ -214,35 +234,35 @@ const ManageModalBody: React.FC<ManageModalBodyProps> = ({ plugin, onClose }) =>
         message: `连接失败：${res.error || "未知错误"}`,
       });
     }
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
-  const handleLoadCloudCatalog = async (force = false) => {
+  const handleLoadCloudCatalog = uiAction(async (force: boolean = false) => {
     if (loadingCloud) return;
     setLoadingCloud(true);
     setCloudError(null);
     try {
       const items = await plugin.rssService.fetchCuratedSourcesCatalog(force);
-      setCloudSources(items);
+      if (mountedRef.current) setCloudSources(items);
     } catch (err) {
-      setCloudError(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current) setCloudError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoadingCloud(false);
+      if (mountedRef.current) setLoadingCloud(false);
     }
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
-  const handleLoadWechatCatalog = async (force = false) => {
+  const handleLoadWechatCatalog = uiAction(async (force: boolean = false) => {
     if (loadingWechatCatalog) return;
     setLoadingWechatCatalog(true);
     setCloudError(null);
     try {
       const items = await plugin.rssService.fetchWechatCatalog(force);
-      setWechatCatalog(items);
+      if (mountedRef.current) setWechatCatalog(items);
     } catch (err) {
-      setCloudError(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current) setCloudError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoadingWechatCatalog(false);
+      if (mountedRef.current) setLoadingWechatCatalog(false);
     }
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
   const handleSelectDiscoverFilter = (next: DiscoverFilter) => {
     setDiscoverFilter(next);
@@ -324,23 +344,24 @@ const ManageModalBody: React.FC<ManageModalBodyProps> = ({ plugin, onClose }) =>
     return set;
   }, [selectedGroup]);
 
-  const handleSaveAndRefresh = async () => {
+  const handleSaveAndRefresh = uiAction(async () => {
     setSaving(true);
     try {
       await plugin.rssService.saveGroups(groups, true);
       new Notice("已保存 RSS 订阅配置");
       onClose();
-      void plugin.rssService.refreshOutdated(false);
+      void plugin.rssService.refreshOutdated(false).catch(() => new Notice("订阅已保存，但刷新失败，请稍后重试"));
     } finally {
-      setSaving(false);
+      if (mountedRef.current) setSaving(false);
     }
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
-  const handleImportOpml = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImportOpml = uiAction(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
       const text = await file.text();
+      if (!mountedRef.current) return;
       const imported = parseOpml(text);
       if (imported.length === 0) {
         new Notice("OPML 中未发现有效订阅源");
@@ -371,7 +392,7 @@ const ManageModalBody: React.FC<ManageModalBodyProps> = ({ plugin, onClose }) =>
     } finally {
       e.target.value = "";
     }
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
   const handleExportOpml = () => {
     const xml = exportOpml(groups);
@@ -864,32 +885,32 @@ const ManageModalBody: React.FC<ManageModalBodyProps> = ({ plugin, onClose }) =>
             <button
               type="button"
               className="mod-cta"
-              onClick={async () => {
+              onClick={uiAction(async () => {
                 await plugin.rssService.createOrOpenConfigFile(false);
                 onClose();
-              }}
+              }, "操作失败，请重试并确认更改已保存")}
             >
               创建 / 打开配置文件
             </button>
             <button
               type="button"
-              onClick={async () => {
+              onClick={uiAction(async () => {
                 await plugin.rssService.createOrOpenConfigFile(true);
                 onClose();
-              }}
+              }, "操作失败，请重试并确认更改已保存")}
             >
               将当前订阅写入配置文件
             </button>
             <button
               type="button"
-              onClick={async () => {
+              onClick={uiAction(async () => {
                 const ok = await plugin.rssService.reloadGroupsFromVaultFile(true);
                 if (ok) {
                   const snap = plugin.rssService.getSnapshot();
                   setGroups(snap.groups);
                   new Notice("已从 Vault 配置文件重新加载");
                 }
-              }}
+              }, "操作失败，请重试并确认更改已保存")}
             >
               从配置文件重新加载
             </button>

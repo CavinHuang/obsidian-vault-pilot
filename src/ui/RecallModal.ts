@@ -1,3 +1,4 @@
+import { uiAction } from "../utils/uiAction";
 import { Modal, Notice, setIcon, TFile } from "obsidian";
 import type VaultPilotPlugin from "../main";
 import { ExtractedRecallCard } from "../core/RecallService";
@@ -18,6 +19,8 @@ function formatIntervalLabel(days: number): string {
 }
 
 export class RecallModal extends Modal {
+  private closed = false;
+  private grading = false;
   private cards: ExtractedRecallCard[] = [];
   private idx = 0;
   private revealed = false;
@@ -29,7 +32,12 @@ export class RecallModal extends Modal {
     super(plugin.app);
   }
 
-  async onOpen(): Promise<void> {
+  onOpen(): void {
+    this.closed = false;
+    uiAction(() => this.loadCards(), "复习卡片加载失败，请重试")();
+  }
+
+  private async loadCards(): Promise<void> {
     const { contentEl } = this;
     contentEl.empty();
     contentEl.addClass("vp-modal");
@@ -55,6 +63,8 @@ export class RecallModal extends Modal {
     loading.createSpan({ text: "正在扫描 ==高亮== 与 {{c1::挖空}} 知识卡片…" });
 
     this.cards = await this.plugin.recallService.getDueCards(this.scopeFile);
+    // 模态框可能在扫描期间关闭，此时不能再注册键盘监听或渲染。
+    if (this.closed) return;
     this.renderCard();
 
     this.keyHandler = (e: KeyboardEvent) => {
@@ -65,27 +75,36 @@ export class RecallModal extends Modal {
         this.renderCard();
       } else if (this.revealed && ["1", "2", "3", "4"].includes(e.key)) {
         e.preventDefault();
-        this.grade(Number(e.key) as 1 | 2 | 3 | 4);
+        uiAction(() => this.grade(Number(e.key) as 1 | 2 | 3 | 4))();
       }
     };
-    window.addEventListener("keydown", this.keyHandler);
+    contentEl.win.addEventListener("keydown", this.keyHandler);
   }
 
   onClose(): void {
+    this.closed = true;
     if (this.keyHandler) {
-      window.removeEventListener("keydown", this.keyHandler);
+      this.contentEl.win.removeEventListener("keydown", this.keyHandler);
       this.keyHandler = null;
     }
   }
 
   private async grade(rating: 1 | 2 | 3 | 4): Promise<void> {
+    if (this.grading || this.closed) return;
     const card = this.cards[this.idx];
     if (!card) return;
-    if (rating >= 3) this.goodCount++;
-    await this.plugin.recallService.gradeCard(card, rating);
-    this.idx++;
-    this.revealed = false;
-    this.renderCard();
+    // 键盘连按和按钮共享一次 admission，持久化成功后才推进进度。
+    this.grading = true;
+    try {
+      await this.plugin.recallService.gradeCard(card, rating);
+      if (this.closed) return;
+      if (rating >= 3) this.goodCount++;
+      this.idx++;
+      this.revealed = false;
+      this.renderCard();
+    } finally {
+      this.grading = false;
+    }
   }
 
   private renderCard(): void {
@@ -141,13 +160,13 @@ export class RecallModal extends Modal {
     setIcon(bIc, "file-text");
     const folder = card.filePath.includes("/") ? card.filePath.slice(0, card.filePath.lastIndexOf("/")) : "根目录";
     breadcrumb.createSpan({ text: `${folder} / ${card.fileName}` });
-    breadcrumb.addEventListener("click", async () => {
+    breadcrumb.addEventListener("click", uiAction(async () => {
       const f = this.plugin.app.vault.getAbstractFileByPath(card.filePath);
       if (f instanceof TFile) {
         await this.plugin.app.workspace.getLeaf(false).openFile(f);
         this.close();
       }
-    });
+    }));
 
     const track = progressWrap.createDiv({ cls: "vp-progress-track" });
     const fill = track.createDiv({ cls: "vp-progress-fill" });
@@ -225,7 +244,7 @@ export class RecallModal extends Modal {
           text: formatIntervalLabel(nextDays),
           cls: "vp-recall-rate-interval vp-num",
         });
-        btn.addEventListener("click", () => this.grade(item.r));
+        btn.addEventListener("click", uiAction(() => this.grade(item.r)));
       }
     }
   }

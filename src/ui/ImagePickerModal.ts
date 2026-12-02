@@ -1,3 +1,4 @@
+import { uiAction } from "../utils/uiAction";
 import { Modal, setIcon, TFile } from "obsidian";
 import type VaultPilotPlugin from "../main";
 
@@ -103,7 +104,7 @@ export class VaultImagePickerModal extends Modal {
     setIcon(upIc, "upload");
     importBtn.createSpan({ text: "从电脑导入" });
     importBtn.addEventListener("click", () => fileInput.click());
-    fileInput.addEventListener("change", async () => {
+    fileInput.addEventListener("change", uiAction(async () => {
       const picked = fileInput.files?.[0];
       if (!picked) return;
       const savedPath = await this.plugin.importLocalImageToVault(picked, this.options.kind);
@@ -111,7 +112,7 @@ export class VaultImagePickerModal extends Modal {
         await this.options.onSelect(savedPath);
         this.close();
       }
-    });
+    }));
 
     // Grid
     this.gridEl = contentEl.createDiv({ cls: "vp-img-picker-grid" });
@@ -130,12 +131,12 @@ export class VaultImagePickerModal extends Modal {
       text: "使用 URL",
       cls: "vp-btn",
     });
-    applyUrlBtn.addEventListener("click", async () => {
+    applyUrlBtn.addEventListener("click", uiAction(async () => {
       const u = urlInput.value.trim();
       if (!u) return;
       await this.options.onSelect(u);
       this.close();
-    });
+    }));
 
     if (this.options.allowClear) {
       const clearBtn = footer.createEl("button", {
@@ -143,10 +144,10 @@ export class VaultImagePickerModal extends Modal {
         text: "清空当前图片",
         cls: "vp-btn vp-btn-danger",
       });
-      clearBtn.addEventListener("click", async () => {
+      clearBtn.addEventListener("click", uiAction(async () => {
         await this.options.onSelect("");
         this.close();
-      });
+      }));
     }
   }
 
@@ -193,10 +194,10 @@ export class VaultImagePickerModal extends Modal {
       const sub = file.parent?.path && file.parent.path !== "/" ? file.parent.path : "根目录";
       info.createDiv({ text: `${sub} · ${formatBytes(file.stat.size)}`, cls: "vp-img-picker-sub" });
 
-      card.addEventListener("click", async () => {
+      card.addEventListener("click", uiAction(async () => {
         await this.options.onSelect(file.path);
         this.close();
-      });
+      }));
     }
   }
 

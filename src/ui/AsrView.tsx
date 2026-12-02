@@ -1,3 +1,4 @@
+import { uiAction } from "../utils/uiAction";
 import { ItemView, MarkdownView, normalizePath, Notice, WorkspaceLeaf } from "obsidian";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot, Root } from "react-dom/client";
@@ -98,6 +99,12 @@ export const AsrStudioDeck: React.FC<AsrDeckProps> = ({
   const animFrameRef = useRef<number | null>(null);
   const elapsedRef = useRef<number>(0);
   const pausedByUserRef = useRef<boolean>(false);
+  const mountedRef = useRef(false);
+  const startingRef = useRef(false);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const transcribeAbortRef = useRef<AbortController | null>(null);
+  const transcriptRef = useRef(transcript);
+  useEffect(() => { transcriptRef.current = transcript; }, [transcript]);
 
   useEffect(() => {
     elapsedRef.current = elapsedSec;
@@ -116,7 +123,18 @@ export const AsrStudioDeck: React.FC<AsrDeckProps> = ({
   };
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      transcribeAbortRef.current?.abort();
+      transcribeAbortRef.current = null;
+      // 关闭窗口只清理录音，不触发 onstop 上传；权限请求稍后完成时也会停止音轨。
+      if (mediaRecRef.current) mediaRecRef.current.onstop = null;
+      if (recognitionRef.current) {
+        recognitionRef.current.onresult = null;
+        recognitionRef.current.onerror = null;
+        recognitionRef.current.onend = null;
+      }
       try {
         recognitionRef.current?.stop();
       } catch {
@@ -125,6 +143,8 @@ export const AsrStudioDeck: React.FC<AsrDeckProps> = ({
       if (mediaRecRef.current && mediaRecRef.current.state !== "inactive") {
         mediaRecRef.current.stop();
       }
+      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
       stopVisualizer();
     };
   }, []);
@@ -212,15 +232,19 @@ export const AsrStudioDeck: React.FC<AsrDeckProps> = ({
       polishedText,
       engine: plugin.settings.asr.engine,
     };
-    setHistory((prev) => {
-      const next = [item, ...prev.filter((h) => h.rawText !== clean)].slice(0, 10);
-      plugin.settings.asr.recentHistory = next;
-      void plugin.saveSettings();
-      return next;
-    });
+    const previous = plugin.settings.asr.recentHistory ?? [];
+    const next = [item, ...previous.filter((h) => h.rawText !== clean)].slice(0, 10);
+    plugin.settings.asr.recentHistory = next;
+    try {
+      await plugin.saveSettings();
+      if (mountedRef.current && plugin.settings.asr.recentHistory === next) setHistory(next);
+    } catch (err) {
+      if (plugin.settings.asr.recentHistory === next) plugin.settings.asr.recentHistory = previous;
+      throw err;
+    }
   };
 
-  const applyWhisperPreset = async (presetId: WhisperPresetId) => {
+  const applyWhisperPreset = uiAction(async (presetId: WhisperPresetId) => {
     const preset = WHISPER_PROVIDER_PRESETS.find((p) => p.id === presetId);
     setWhisperPreset(presetId);
     setEngine("whisper-api");
@@ -234,7 +258,7 @@ export const AsrStudioDeck: React.FC<AsrDeckProps> = ({
     if (preset) {
       new Notice(`已切换语音引擎：${preset.label} (${preset.defaultModel})`);
     }
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
   const transcribeBlobWithWhisper = async (blob: Blob, filename = "recording.webm") => {
     const cfg = plugin.settings.asr;
@@ -246,6 +270,9 @@ export const AsrStudioDeck: React.FC<AsrDeckProps> = ({
       return;
     }
 
+    if (!mountedRef.current || transcribeAbortRef.current) return;
+    const controller = new AbortController();
+    transcribeAbortRef.current = controller;
     setBusy(true);
     try {
       const form = new FormData();
@@ -260,22 +287,30 @@ export const AsrStudioDeck: React.FC<AsrDeckProps> = ({
         method: "POST",
         headers,
         body: form,
+        signal: controller.signal,
       });
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+        throw new Error(`HTTP ${res.status}`);
       }
-      const data = await res.json();
-      const text = String(data.text || "").trim();
+      const data: unknown = await res.json();
+      if (!data || typeof data !== "object" || !("text" in data) || typeof data.text !== "string") {
+        throw new Error("语音服务返回了无效文本");
+      }
+      if (!mountedRef.current || transcribeAbortRef.current !== controller) return;
+      const text = data.text.trim();
       if (text) {
         setRawBackup(null);
         setTranscript((prev) => (prev ? `${prev}\n${text}` : text));
         await persistHistory(text);
         new Notice("语音转写完成");
       }
-    } catch (err) {
-      new Notice(`转写失败：${String(err)}`);
+    } catch {
+      if (mountedRef.current && !controller.signal.aborted) new Notice("转写失败，请检查语音服务配置并重试");
     } finally {
-      setBusy(false);
+      if (transcribeAbortRef.current === controller) {
+        transcribeAbortRef.current = null;
+        if (mountedRef.current) setBusy(false);
+      }
     }
   };
 
@@ -323,39 +358,53 @@ export const AsrStudioDeck: React.FC<AsrDeckProps> = ({
     return true;
   };
 
-  const startRecording = async () => {
-    pausedByUserRef.current = false;
-    setPaused(false);
-    setElapsedSec(0);
+  const startRecording = uiAction(async () => {
+    if (startingRef.current || recording || busy) return;
+    startingRef.current = true;
+    try {
+      pausedByUserRef.current = false;
+      setPaused(false);
+      setElapsedSec(0);
 
-    if (engine === "web-speech") {
-      if (startWebSpeech()) {
-        setRecording(true);
-      }
-    } else {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        startLiveAudioVisualizer(stream);
-        const mr = new MediaRecorder(stream);
-        chunksRef.current = [];
-        mr.ondataavailable = (e) => {
-          if (e.data.size > 0) chunksRef.current.push(e.data);
-        };
-        mr.onstop = async () => {
+      if (engine === "web-speech") {
+        if (startWebSpeech()) {
+          setRecording(true);
+        }
+      } else {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          if (!mountedRef.current) {
+            stream.getTracks().forEach((track) => track.stop());
+            return;
+          }
+          mediaStreamRef.current = stream;
+          startLiveAudioVisualizer(stream);
+          const mr = new MediaRecorder(stream);
+          const chunks: Blob[] = [];
+          chunksRef.current = chunks;
+          mr.ondataavailable = (e) => {
+            if (e.data.size > 0) chunks.push(e.data);
+          };
+          mr.onstop = uiAction(async () => {
+            stopVisualizer();
+            stream.getTracks().forEach((t) => t.stop());
+            if (mediaStreamRef.current === stream) mediaStreamRef.current = null;
+            if (!mountedRef.current) return;
+            const blob = new Blob(chunks, { type: "audio/webm" });
+            await transcribeBlobWithWhisper(blob, "mic-recording.webm");
+          }, "录音处理失败，请重试");
+          mediaRecRef.current = mr;
+          mr.start();
+          setRecording(true);
+        } catch {
+          mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+          mediaStreamRef.current = null;
           stopVisualizer();
-          stream.getTracks().forEach((t) => t.stop());
-          const blob = new Blob(chunksRef.current, { type: "audio/webm" });
-          await transcribeBlobWithWhisper(blob, "mic-recording.webm");
-        };
-        mediaRecRef.current = mr;
-        mr.start();
-        setRecording(true);
-      } catch (err) {
-        stopVisualizer();
-        new Notice(`无法访问麦克风：${String(err)}`);
+          if (mountedRef.current) new Notice("无法访问麦克风，请检查权限后重试");
+        }
       }
-    }
-  };
+    } finally { startingRef.current = false; }
+  }, "操作失败，请重试并确认更改已保存");
 
   const togglePause = () => {
     if (!recording) return;
@@ -396,7 +445,7 @@ export const AsrStudioDeck: React.FC<AsrDeckProps> = ({
         // ignore
       }
       if (transcript.trim()) {
-        persistHistory(transcript).catch(() => {});
+        uiAction(() => persistHistory(transcript), "保存语音历史失败，请重试")();
       }
     } else if (mediaRecRef.current && mediaRecRef.current.state !== "inactive") {
       mediaRecRef.current.stop();
@@ -405,23 +454,23 @@ export const AsrStudioDeck: React.FC<AsrDeckProps> = ({
     setInterim("");
   };
 
-  const handleUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadFile = uiAction(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     await transcribeBlobWithWhisper(file, file.name);
     e.target.value = "";
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
-  const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+  const handleDrop = uiAction(async (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDragOver(false);
     if (busy) return;
     const file = e.dataTransfer.files?.[0];
     if (!file) return;
     await transcribeBlobWithWhisper(file, file.name);
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
-  const polishInlineWithAI = async () => {
+  const polishInlineWithAI = uiAction(async () => {
     const clean = transcript.trim();
     if (!clean || polishing) return;
     setPolishing(true);
@@ -429,6 +478,11 @@ export const AsrStudioDeck: React.FC<AsrDeckProps> = ({
       const systemPrompt =
         "你是专业的语音转写润色编辑。请去除口语赘词（嗯、啊、那个、然后呢等）、修正标点与错别字，保留说话人原意与细节，整理为清晰、自然的 Markdown 文本。不要输出多余解释，直接返回整理后的正文。";
       const polished = await plugin.aiProvider.complete(systemPrompt, clean);
+      if (!mountedRef.current) return;
+      if (transcriptRef.current !== transcript) {
+        new Notice("转写文本已更新，请重新整理当前文本");
+        return;
+      }
       const trimmed = polished.trim();
       if (trimmed) {
         setRawBackup(clean);
@@ -436,12 +490,12 @@ export const AsrStudioDeck: React.FC<AsrDeckProps> = ({
         await persistHistory(clean, trimmed);
         new Notice("已完成 AI 去口语整理（可一键撤销还原原文）");
       }
-    } catch (err) {
-      new Notice(`AI 整理失败：${String(err)}`);
+    } catch {
+      if (mountedRef.current) new Notice("AI 整理失败，请重试");
     } finally {
-      setPolishing(false);
+      if (mountedRef.current) setPolishing(false);
     }
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
   const undoPolish = () => {
     if (rawBackup === null) return;
@@ -462,7 +516,7 @@ export const AsrStudioDeck: React.FC<AsrDeckProps> = ({
     new Notice(`已插入光标位置：${view.file?.basename ?? "当前笔记"}`);
   };
 
-  const saveToMemo = async () => {
+  const saveToMemo = uiAction(async () => {
     const text = transcript.trim();
     if (!text) return;
     await plugin.captureService.capture({
@@ -471,12 +525,13 @@ export const AsrStudioDeck: React.FC<AsrDeckProps> = ({
       openAfter: false,
     });
     await persistHistory(rawBackup ?? text, rawBackup ? text : undefined);
-    setTranscript("");
-    setRawBackup(null);
+    if (!mountedRef.current) return;
+    setTranscript((current) => current === transcript ? "" : current);
+    setRawBackup((current) => current === rawBackup ? null : current);
     plugin.refreshOpenViews();
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
-  const appendToDaily = async () => {
+  const appendToDaily = uiAction(async () => {
     const text = transcript.trim();
     if (!text) return;
     const file = await plugin.captureService.openOrCreateDailyNote(false);
@@ -484,12 +539,13 @@ export const AsrStudioDeck: React.FC<AsrDeckProps> = ({
     await plugin.app.vault.append(file, `\n- ${time} [语音] ${text}\n`);
     new Notice(`已追加至今日日记：${file.basename}`);
     await persistHistory(rawBackup ?? text, rawBackup ? text : undefined);
-    setTranscript("");
-    setRawBackup(null);
+    if (!mountedRef.current) return;
+    setTranscript((current) => current === transcript ? "" : current);
+    setRawBackup((current) => current === rawBackup ? null : current);
     plugin.refreshOpenViews();
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
-  const createNewNote = async () => {
+  const createNewNote = uiAction(async () => {
     const text = transcript.trim();
     if (!text) return;
     const today = formatDate();
@@ -518,17 +574,18 @@ export const AsrStudioDeck: React.FC<AsrDeckProps> = ({
     await plugin.app.workspace.getLeaf(false).openFile(created);
     new Notice(`已新建语音笔记：${created.basename}`);
     await persistHistory(rawBackup ?? text, rawBackup ? text : undefined);
-    setTranscript("");
-    setRawBackup(null);
+    if (!mountedRef.current) return;
+    setTranscript((current) => current === transcript ? "" : current);
+    setRawBackup((current) => current === rawBackup ? null : current);
     plugin.refreshOpenViews();
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
-  const copyTranscript = async () => {
+  const copyTranscript = uiAction(async () => {
     const text = transcript.trim();
     if (!text) return;
     await navigator.clipboard.writeText(text);
     new Notice("已复制转写文本");
-  };
+  }, "操作失败，请重试并确认更改已保存");
 
   const whisperConfigured = Boolean(
     plugin.settings.asr.whisperApiKey ||
@@ -627,7 +684,7 @@ export const AsrStudioDeck: React.FC<AsrDeckProps> = ({
               className="vp-icon-btn"
               onClick={() => {
                 onCloseFloating?.();
-                plugin.openAsrPopout();
+                uiAction(() => plugin.openAsrPopout(), "打开语音窗口失败，请重试")();
               }}
               title="弹出独立系统小窗"
             >
@@ -672,7 +729,7 @@ export const AsrStudioDeck: React.FC<AsrDeckProps> = ({
             <button
               type="button"
               className="vp-btn vp-btn-xs"
-              onClick={() => plugin.openAsrPopout()}
+              onClick={uiAction(() => plugin.openAsrPopout(), "操作失败，请重试并确认更改已保存")}
               title="弹出独立桌面小窗"
             >
               <Icon name="external-link" size={12} />
@@ -720,22 +777,22 @@ export const AsrStudioDeck: React.FC<AsrDeckProps> = ({
               <button
                 type="button"
                 className={`vp-segmented-btn ${engine === "web-speech" ? "is-active" : ""}`}
-                onClick={async () => {
+                onClick={uiAction(async () => {
                   setEngine("web-speech");
                   plugin.settings.asr.engine = "web-speech";
                   await plugin.saveSettings();
-                }}
+                }, "操作失败，请重试并确认更改已保存")}
               >
                 Web Speech
               </button>
               <button
                 type="button"
                 className={`vp-segmented-btn ${engine === "whisper-api" ? "is-active" : ""}`}
-                onClick={async () => {
+                onClick={uiAction(async () => {
                   setEngine("whisper-api");
                   plugin.settings.asr.engine = "whisper-api";
                   await plugin.saveSettings();
-                }}
+                }, "操作失败，请重试并确认更改已保存")}
               >
                 Whisper API
               </button>
@@ -762,11 +819,11 @@ export const AsrStudioDeck: React.FC<AsrDeckProps> = ({
               <select
                 className="vp-select"
                 value={lang}
-                onChange={async (e) => {
+                onChange={uiAction(async (e: React.ChangeEvent<HTMLSelectElement>) => {
                   setLang(e.target.value);
                   plugin.settings.asr.language = e.target.value;
                   await plugin.saveSettings();
-                }}
+                }, "操作失败，请重试并确认更改已保存")}
               >
                 <option value="zh-CN">中文（普通话）</option>
                 <option value="en-US">English</option>
@@ -978,12 +1035,12 @@ export const AsrStudioDeck: React.FC<AsrDeckProps> = ({
             onClick={() => {
               const text = transcript.trim();
               if (!text) return;
-              plugin.openAICopilot({
+              uiAction(() => plugin.openAICopilot({
                 prompt:
                   "请将以下语音转写内容去除口语赘词，整理为结构清晰、带小标题的 Markdown 笔记：\n\n" +
                   text,
                 autoSend: true,
-              });
+              }), "打开 AI 副驾驶失败，请重试")();
             }}
             disabled={!transcript.trim()}
           >

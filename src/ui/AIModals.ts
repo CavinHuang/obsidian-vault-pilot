@@ -1,3 +1,4 @@
+import { uiAction } from "../utils/uiAction";
 import { App, MarkdownView, Modal, normalizePath, Notice, setIcon, TFile } from "obsidian";
 import type VaultPilotPlugin from "../main";
 import { FilingSuggestion } from "../ai/FilingAdvisor";
@@ -41,13 +42,13 @@ export class LinkSuggesterModal extends Modal {
     const aiIc = aiBtn.createSpan({ cls: "vp-svg-icon vp-accent-icon" });
     setIcon(aiIc, "sparkles");
     aiBtn.createSpan({ text: "AI 深度精排" });
-    aiBtn.addEventListener("click", () => this.loadSuggestions(true));
+    aiBtn.addEventListener("click", uiAction(() => this.loadSuggestions(true)));
 
     const copyBtn = leftActions.createEl("button", { type: "button", cls: "vp-btn vp-btn-ghost" });
     const copyIc = copyBtn.createSpan({ cls: "vp-svg-icon" });
     setIcon(copyIc, "copy");
     copyBtn.createSpan({ text: "复制所选" });
-    copyBtn.addEventListener("click", async () => {
+    copyBtn.addEventListener("click", uiAction(async () => {
       const picked = this.suggestions.filter((s) => this.selected.has(s.path));
       if (picked.length === 0) {
         new Notice("请至少勾选一条推荐笔记");
@@ -56,7 +57,7 @@ export class LinkSuggesterModal extends Modal {
       const md = picked.map((s) => `- [[${s.path.replace(/\.md$/, "")}|${s.basename}]] — ${s.reason}`).join("\n");
       await navigator.clipboard.writeText(md);
       new Notice(`已复制 ${picked.length} 条双链 Markdown`);
-    });
+    }));
 
     const actions = footer.createDiv({ cls: "vp-modal-actions" });
     actions
@@ -67,7 +68,7 @@ export class LinkSuggesterModal extends Modal {
     const insIc = insertBtn.createSpan({ cls: "vp-svg-icon" });
     setIcon(insIc, "link-2");
     insertBtn.createSpan({ text: "插入所选双链" });
-    insertBtn.addEventListener("click", async () => {
+    insertBtn.addEventListener("click", uiAction(async () => {
       const picked = this.suggestions.filter((s) => this.selected.has(s.path));
       if (picked.length === 0) {
         new Notice("请至少勾选一条推荐笔记");
@@ -75,9 +76,9 @@ export class LinkSuggesterModal extends Modal {
       }
       await this.plugin.linkRecommender.insertLinksIntoFile(this.file, picked);
       this.close();
-    });
+    }));
 
-    this.loadSuggestions(false);
+    uiAction(() => this.loadSuggestions(false))();
   }
 
   private setStatus(text: string, loading = false): void {
@@ -134,11 +135,11 @@ export class LinkSuggesterModal extends Modal {
         attr: { title: "复制单条双链" },
       });
       setIcon(copyOne, "copy");
-      copyOne.addEventListener("click", async (e) => {
+      copyOne.addEventListener("click", uiAction(async (e) => {
         e.stopPropagation();
         await navigator.clipboard.writeText(`[[${s.path.replace(/\.md$/, "")}|${s.basename}]]`);
         new Notice(`已复制 [[${s.basename}]]`);
-      });
+      }));
 
       const toggleSelection = (checked: boolean) => {
         if (checked) this.selected.add(s.path);
@@ -191,19 +192,19 @@ export class SmartTriageModal extends Modal {
     const aiIc = aiBtn.createSpan({ cls: "vp-svg-icon vp-accent-icon" });
     setIcon(aiIc, "cpu");
     aiBtn.createSpan({ text: "AI 深度分析" });
-    aiBtn.addEventListener("click", () => this.loadProposal(true));
+    aiBtn.addEventListener("click", uiAction(() => this.loadProposal(true)));
 
     const copyBtn = leftActions.createEl("button", { type: "button", cls: "vp-btn vp-btn-ghost" });
     const copyIc = copyBtn.createSpan({ cls: "vp-svg-icon" });
     setIcon(copyIc, "copy");
     copyBtn.createSpan({ text: "复制建议" });
-    copyBtn.addEventListener("click", async () => {
+    copyBtn.addEventListener("click", uiAction(async () => {
       if (!this.proposal) return;
       const p = this.proposal;
       const text = `标题：${p.suggestedTitle}\n目录：${p.suggestedFolder}\n标签：${p.suggestedTags.join(", ")}\n摘要：${p.summary}`;
       await navigator.clipboard.writeText(text);
       new Notice("已复制整理建议");
-    });
+    }));
 
     const actions = footer.createDiv({ cls: "vp-modal-actions" });
     actions
@@ -214,14 +215,14 @@ export class SmartTriageModal extends Modal {
     const appIc = applyBtn.createSpan({ cls: "vp-svg-icon" });
     setIcon(appIc, "folder-check");
     applyBtn.createSpan({ text: "确认执行（支持撤销）" });
-    applyBtn.addEventListener("click", async () => {
+    applyBtn.addEventListener("click", uiAction(async () => {
       if (!this.proposal) return;
       await this.plugin.triageAssistant.applyProposal(this.proposal);
       this.plugin.refreshOpenViews();
       this.close();
-    });
+    }));
 
-    this.loadProposal(false);
+    uiAction(() => this.loadProposal(false))();
   }
 
   private setStatus(text: string, loading = false): void {
@@ -345,11 +346,11 @@ export class WeeklyDigestModal extends Modal {
     const copyIc = copyBtn.createSpan({ cls: "vp-svg-icon" });
     setIcon(copyIc, "copy");
     copyBtn.createSpan({ text: "复制周报" });
-    copyBtn.addEventListener("click", async () => {
+    copyBtn.addEventListener("click", uiAction(async () => {
       if (!this.markdownPreview) return;
       await navigator.clipboard.writeText(this.markdownPreview);
       new Notice("已复制本周复盘 Markdown");
-    });
+    }));
 
     const insertBtn = leftActions.createEl("button", { type: "button", cls: "vp-btn" });
     const insIc = insertBtn.createSpan({ cls: "vp-svg-icon" });
@@ -375,12 +376,12 @@ export class WeeklyDigestModal extends Modal {
     const genIc = genBtn.createSpan({ cls: "vp-svg-icon" });
     setIcon(genIc, "file-output");
     genBtn.createSpan({ text: "生成完整周报文件" });
-    genBtn.addEventListener("click", async () => {
+    genBtn.addEventListener("click", uiAction(async () => {
       await this.plugin.digestGenerator.generateWeeklyDigest(this.plugin.aiProvider.isConfigured());
       this.close();
-    });
+    }));
 
-    this.buildPreview();
+    uiAction(() => this.buildPreview())();
   }
 
   private async buildPreview(): Promise<void> {
@@ -484,7 +485,7 @@ export class FilingAdvisorModal extends Modal {
     const reIc = this.reanalyzeBtn.createSpan({ cls: "vp-svg-icon vp-accent-icon" });
     setIcon(reIc, "sparkles");
     this.reanalyzeBtn.createSpan({ text: "重新让 AI 分析" });
-    this.reanalyzeBtn.addEventListener("click", () => this.loadSuggestion(true));
+    this.reanalyzeBtn.addEventListener("click", uiAction(() => this.loadSuggestion(true)));
 
     const actions = footer.createDiv({ cls: "vp-modal-actions" });
     actions
@@ -496,9 +497,9 @@ export class FilingAdvisorModal extends Modal {
     setIcon(appIc, "folder-check");
     this.applyBtn.createSpan({ text: "一键保链移动（可撤销）" });
     this.applyBtn.disabled = true;
-    this.applyBtn.addEventListener("click", () => this.applyMove());
+    this.applyBtn.addEventListener("click", uiAction(() => this.applyMove()));
 
-    this.loadSuggestion(true);
+    uiAction(() => this.loadSuggestion(true))();
   }
 
   private setStatus(text: string, loading = false): void {

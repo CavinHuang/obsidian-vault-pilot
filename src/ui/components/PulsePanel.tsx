@@ -1,3 +1,4 @@
+import { uiAction } from "../../utils/uiAction";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type VaultPilotPlugin from "../../main";
 import {
@@ -214,7 +215,12 @@ export const PulsePanel: React.FC<PulsePanelProps> = ({
   }, [plugin.focusTimer]);
 
   const analytics = useMemo(
-    () => plugin.telemetryService.buildPulseAnalytics(rangeKey, scope),
+    () => {
+      // 服务数据原地更新，刷新信号负责使缓存失效。
+      void refreshSignal;
+      void localRefresh;
+      return plugin.telemetryService.buildPulseAnalytics(rangeKey, scope);
+    },
     [plugin.telemetryService, rangeKey, scope, refreshSignal, localRefresh]
   );
 
@@ -624,13 +630,13 @@ export const PulsePanel: React.FC<PulsePanelProps> = ({
           <button
             type="button"
             className="vp-btn vp-btn-xs"
-            onClick={() =>
+            onClick={uiAction(() =>
               plugin.openAICopilot({
                 prompt:
                   "请基于我近期与今日的写作字数、专注番茄和完成任务，生成一份结构化的复盘洞察与明日改进建议。",
                 autoSend: true,
                 attachMit: true,
-              })
+              }), "操作失败，请重试并确认更改已保存")
             }
           >
             <Icon name="sparkles" size={12} />

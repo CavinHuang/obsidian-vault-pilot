@@ -1,3 +1,4 @@
+import { uiAction } from "../utils/uiAction";
 import {
   ItemView,
   MarkdownView,
@@ -373,14 +374,13 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
   refreshSignal,
   pendingLaunch,
 }) => {
-  const initialSessions = useMemo(() => {
+  const [sessions, setSessions] = useState<AIChatSession[]>(() => {
     const saved = plugin.settings.aiChatSessions ?? [];
     return saved.length > 0 ? saved : [createEmptySession()];
-  }, []);
+  });
 
   const [activeTab, setActiveTab] = useState<"chat" | "agents">("chat");
-  const [sessions, setSessions] = useState<AIChatSession[]>(initialSessions);
-  const [activeSessionId, setActiveSessionId] = useState<string>(initialSessions[0].id);
+  const [activeSessionId, setActiveSessionId] = useState<string>(() => sessions[0].id);
 
   const [ctx, setCtx] = useState<ContextState>({
     includeActiveNote: true,
@@ -426,23 +426,33 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
   );
 
   const aiConfigured = useMemo(
-    () => plugin.aiProvider.isConfigured(),
+    () => {
+      // AI 配置与检测缓存可原地更新，保留显式刷新版本。
+      void refreshSignal; void backendVersion;
+      return plugin.aiProvider.isConfigured();
+    },
     [plugin, refreshSignal, backendVersion]
   );
   const aiLabel = useMemo(
-    () => plugin.aiProvider.getActiveDisplayLabel(),
+    () => {
+      void refreshSignal; void backendVersion;
+      return plugin.aiProvider.getActiveDisplayLabel();
+    },
     [plugin, refreshSignal, backendVersion]
   );
   const currentBackend = plugin.settings.ai.backend;
   const redactSecretsEnabled = plugin.settings.ai.redactSecrets !== false;
   const activeNoteIsSensitive = useMemo(
-    () =>
-      Boolean(
+    () => {
+      // 敏感标记来自可变元数据，刷新后必须重新校验。
+      void refreshSignal;
+      return Boolean(
         redactSecretsEnabled &&
           activeNoteFile &&
           (isSensitiveNote(plugin.app, activeNoteFile, plugin.settings) ||
             plugin.vaultContextBuilder.isSensitiveFile(activeNoteFile))
-      ),
+      );
+    },
     [redactSecretsEnabled, activeNoteFile, plugin, refreshSignal]
   );
   const readyAgentCount = useMemo(
@@ -454,14 +464,28 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
     [plugin, agents]
   );
 
+  const mountedRef = useRef(false);
+  const agentScanRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
+
   const runAgentScan = useCallback(
     async (force = false) => {
+      const request = ++agentScanRef.current;
       setScanningAgents(true);
       try {
         const res = await plugin.agentDetector.scanAll(force);
-        setAgents(res);
+        if (mountedRef.current && request === agentScanRef.current) setAgents(res);
+      } catch {
+        if (mountedRef.current && request === agentScanRef.current) setErrorText("检测 Agent 失败，请重试");
       } finally {
-        setScanningAgents(false);
+        if (mountedRef.current && request === agentScanRef.current) setScanningAgents(false);
       }
     },
     [plugin]
@@ -469,7 +493,7 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
 
   // Initial warm load for Agent Radar
   useEffect(() => {
-    runAgentScan(false);
+    void runAgentScan(false);
   }, [runAgentScan]);
 
   useEffect(() => {
@@ -497,17 +521,32 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
 
   useEffect(() => {
     if (pickerOpen) {
-      setTimeout(() => pickerInputRef.current?.focus(), 20);
+      const viewWindow = pickerInputRef.current?.ownerDocument.defaultView ?? window;
+      const timer = viewWindow.setTimeout(() => pickerInputRef.current?.focus(), 20);
+      return () => viewWindow.clearTimeout(timer);
     }
   }, [pickerOpen]);
+
+  // 切换到聊天或新会话后再聚焦，等待 React 提交真实输入框，不用计时器猜测挂载时序。
+  useEffect(() => {
+    if (activeTab === "chat") textareaRef.current?.focus();
+  }, [activeTab, activeSessionId]);
 
   const persistSessions = useCallback(
     async (nextSessions: AIChatSession[]) => {
       const nonEmptyOrFirst = nextSessions.slice(0, 20);
-      plugin.settings.aiChatSessions = nonEmptyOrFirst.filter(
+      const previous = plugin.settings.aiChatSessions;
+      const saved = nonEmptyOrFirst.filter(
         (s, idx) => s.messages.length > 0 || idx === 0
       );
-      await plugin.saveSettings();
+      plugin.settings.aiChatSessions = saved;
+      try {
+        await plugin.saveSettings();
+      } catch (err) {
+        // 写盘失败时恢复本次修改，不能覆盖随后已提交的新会话状态。
+        if (plugin.settings.aiChatSessions === saved) plugin.settings.aiChatSessions = previous;
+        throw err;
+      }
     },
     [plugin]
   );
@@ -548,7 +587,7 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
     [plugin]
   );
 
-  const handleQuickSwitchBackend = async (nextBackend: AIBackendType) => {
+  const handleQuickSwitchBackend = uiAction(async (nextBackend: AIBackendType) => {
     const detected = agents.find((a) => a.id === nextBackend);
     if (detected && detected.available) {
       await applyDetectedAgent(detected, false);
@@ -559,9 +598,9 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
     setBackendVersion((v) => v + 1);
     plugin.refreshOpenViews();
     new Notice(`已切换 AI 后端：${plugin.aiProvider.getActiveDisplayLabel(nextBackend)}`);
-  };
+  }, "AI 操作失败，请重试并确认更改已保存");
 
-  const handleTestAgent = async (agent: DetectedAgentInfo) => {
+  const handleTestAgent = uiAction(async (agent: DetectedAgentInfo) => {
     // Sync detected path/model before testing so test works even before enabling
     const ai = plugin.settings.ai;
     if (agent.detectedPath) {
@@ -580,14 +619,24 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
       ...prev,
       [agent.id]: { state: "testing", text: "正在测试连通性…" },
     }));
-    const res = await plugin.aiProvider.testConnection(agent.id);
+    let res;
+    try {
+      res = await plugin.aiProvider.testConnection(agent.id);
+    } catch (err) {
+      if (mountedRef.current) setAgentTests((prev) => ({
+        ...prev,
+        [agent.id]: { state: "err", text: "测试失败，请重试" },
+      }));
+      throw err;
+    }
+    if (!mountedRef.current) return;
     setAgentTests((prev) => ({
       ...prev,
       [agent.id]: res.ok
         ? { state: "ok", text: `连接成功 · ${res.latencyMs}ms` }
         : { state: "err", text: res.error || "连接失败" },
     }));
-  };
+  }, "AI 操作失败，请重试并确认更改已保存");
 
   const handleOpenWikiLink = useCallback(
     async (target: string) => {
@@ -622,7 +671,7 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
       overrideSourceFile?: TFile | null
     ) => {
       const prompt = (rawPrompt ?? input).trim();
-      if (!prompt || isStreaming) return;
+      if (!prompt || (!targetSession && (isStreaming || abortRef.current))) return;
 
       if (!plugin.aiProvider.isConfigured()) {
         setErrorText("当前尚未配置 AI 引擎，请切换到「Agent 接入中心」一键启用本机 Agent 或配置 API。");
@@ -635,80 +684,97 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
 
       setErrorText(null);
       setRedactedAlert(null);
-      if (rawPrompt === undefined) setInput("");
 
-      const bundle = await plugin.vaultContextBuilder.build({
-        includeActiveNote: useCtx.includeActiveNote && !activeNoteIsSensitive,
-        activeFile: sourceFile,
-        attachedPaths: useCtx.attachedPaths,
-        projectFolderOrGroup: useCtx.attachedProject,
-        includeMit: useCtx.includeMit,
-        includeMemos: useCtx.includeMemos,
-        includeHealth: useCtx.includeHealth,
-      });
-
-      setExcludedSensitive(bundle.excludedSensitivePaths);
-      let turnRedactedCount = bundle.redactedCount;
-      const turnRedactedKinds = new Set<string>(bundle.redactedKinds);
-      if (turnRedactedCount > 0) {
-        setRedactedAlert({
-          count: turnRedactedCount,
-          kinds: Array.from(turnRedactedKinds),
-        });
-      }
-
-      const userMsg: ChatMessage = {
-        id: shortRandomId("u"),
-        role: "user",
-        content: prompt,
-        createdAt: new Date().toISOString(),
-        contextLabels: bundle.attachedItems.map((i) => i.label),
-      };
-
-      const nextTitle =
-        baseSession.messages.length === 0
-          ? prompt.replace(/\s+/g, " ").slice(0, 26)
-          : baseSession.title;
-
-      const updatedSessionWithUser: AIChatSession = {
-        ...baseSession,
-        title: nextTitle,
-        updatedAt: userMsg.createdAt,
-        messages: [...baseSession.messages, userMsg],
-        attachedPaths: useCtx.attachedPaths,
-      };
-
-      setSessions((prev) => {
-        const filtered = prev.filter((s) => s.id !== updatedSessionWithUser.id);
-        return [updatedSessionWithUser, ...filtered].slice(0, 20);
-      });
-      setActiveSessionId(updatedSessionWithUser.id);
-
-      const historyMessages: AIProviderChatMessage[] = updatedSessionWithUser.messages
-        .slice(-12)
-        .map((m) => ({ role: m.role, content: m.content }));
-
-      const systemParts: string[] = [];
-      if (plugin.settings.ai.systemPrompt?.trim()) {
-        systemParts.push(plugin.settings.ai.systemPrompt.trim());
-      }
-      if (bundle.contextText) {
-        systemParts.push(
-          "以下是用户当前附带的 Obsidian 知识库上下文（已通过 Secret Guard 敏感脱敏检查）：\n\n" +
-            bundle.contextText
-        );
-      }
-
+      // 在异步构建上下文前占用发送槽，避免双击或外部启动并发发送。
+      abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
       setIsStreaming(true);
       setStreamingContent("");
-
       let accumulated = "";
+      let updatedSessionWithUser: AIChatSession | null = null;
       try {
+        // 外部启动可覆盖当前笔记，敏感判断必须以本次实际来源为准。
+        const sourceIsSensitive = sourceFile === activeNoteFile
+          ? activeNoteIsSensitive
+          : Boolean(plugin.settings.ai.redactSecrets !== false && sourceFile &&
+              (isSensitiveNote(plugin.app, sourceFile, plugin.settings) ||
+                plugin.vaultContextBuilder.isSensitiveFile(sourceFile)));
+        const bundle = await plugin.vaultContextBuilder.build({
+          includeActiveNote: useCtx.includeActiveNote && !sourceIsSensitive,
+          activeFile: sourceFile,
+          attachedPaths: useCtx.attachedPaths,
+          projectFolderOrGroup: useCtx.attachedProject,
+          includeMit: useCtx.includeMit,
+          includeMemos: useCtx.includeMemos,
+          includeHealth: useCtx.includeHealth,
+        });
+
+        if (!mountedRef.current || abortRef.current !== controller) return;
+        if (controller.signal.aborted) {
+          const error = new Error("已停止生成");
+          error.name = "AbortError";
+          throw error;
+        }
+        // 上下文准备失败时保留输入；准备期间新写的草稿也不能被清空。
+        if (rawPrompt === undefined) setInput((current) => current === input ? "" : current);
+        setExcludedSensitive(bundle.excludedSensitivePaths);
+        let turnRedactedCount = bundle.redactedCount;
+        const turnRedactedKinds = new Set<string>(bundle.redactedKinds);
+        if (turnRedactedCount > 0) {
+          setRedactedAlert({
+            count: turnRedactedCount,
+            kinds: Array.from(turnRedactedKinds),
+          });
+        }
+
+        const userMsg: ChatMessage = {
+          id: shortRandomId("u"),
+          role: "user",
+          content: prompt,
+          createdAt: new Date().toISOString(),
+          contextLabels: bundle.attachedItems.map((i) => i.label),
+        };
+
+        const nextTitle =
+          baseSession.messages.length === 0
+            ? prompt.replace(/\s+/g, " ").slice(0, 26)
+            : baseSession.title;
+
+        updatedSessionWithUser = {
+          ...baseSession,
+          title: nextTitle,
+          updatedAt: userMsg.createdAt,
+          messages: [...baseSession.messages, userMsg],
+          attachedPaths: useCtx.attachedPaths,
+        };
+
+        const sessionWithUser = updatedSessionWithUser;
+        setSessions((prev) => {
+          const filtered = prev.filter((s) => s.id !== sessionWithUser.id);
+          return [sessionWithUser, ...filtered].slice(0, 20);
+        });
+        setActiveSessionId(updatedSessionWithUser.id);
+
+        const historyMessages: AIProviderChatMessage[] = updatedSessionWithUser.messages
+          .slice(-12)
+          .map((m) => ({ role: m.role, content: m.content }));
+
+        const systemParts: string[] = [];
+        if (plugin.settings.ai.systemPrompt?.trim()) {
+          systemParts.push(plugin.settings.ai.systemPrompt.trim());
+        }
+        if (bundle.contextText) {
+          systemParts.push(
+            "以下是用户当前附带的 Obsidian 知识库上下文（已通过 Secret Guard 敏感脱敏检查）：\n\n" +
+              bundle.contextText
+          );
+        }
+
         const finalReply = await plugin.aiProvider.streamChat(
           historyMessages,
           (delta) => {
+            if (!mountedRef.current || abortRef.current !== controller || controller.signal.aborted) return;
             accumulated += delta;
             setStreamingContent(accumulated);
           },
@@ -717,6 +783,7 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
             temperature: plugin.settings.ai.temperature,
             signal: controller.signal,
             onRedacted: (info) => {
+              if (!mountedRef.current || abortRef.current !== controller) return;
               turnRedactedCount += info.count;
               for (const k of info.kinds) turnRedactedKinds.add(k);
               setRedactedAlert({
@@ -727,6 +794,7 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
           }
         );
 
+        if (!mountedRef.current || abortRef.current !== controller) return;
         const contentToSave = (finalReply || accumulated).trim();
         if (contentToSave) {
           const assistantMsg: ChatMessage = {
@@ -748,17 +816,19 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
               completedSession,
               ...prev.filter((s) => s.id !== completedSession.id),
             ].slice(0, 20);
-            persistSessions(next);
+            void persistSessions(next).catch(() => new Notice("保存 AI 会话失败，请重试"));
             return next;
           });
         }
       } catch (err) {
+        if (!mountedRef.current || controller.signal.reason === "session-cleared") return;
         const isAbort =
           err instanceof Error &&
           (err.name === "AbortError" || /已停止生成|aborted/i.test(err.message));
+        if (abortRef.current !== controller && !isAbort) return;
 
         if (isAbort) {
-          if (accumulated.trim()) {
+          if (accumulated.trim() && updatedSessionWithUser) {
             const partialMsg: ChatMessage = {
               id: shortRandomId("a"),
               role: "assistant",
@@ -776,7 +846,7 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
                 partialSession,
                 ...prev.filter((s) => s.id !== partialSession.id),
               ].slice(0, 20);
-              persistSessions(next);
+              void persistSessions(next).catch(() => new Notice("保存 AI 会话失败，请重试"));
               return next;
             });
           }
@@ -784,26 +854,26 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
           setErrorText(err instanceof Error ? err.message : String(err));
         }
       } finally {
-        abortRef.current = null;
-        setIsStreaming(false);
-        setStreamingContent("");
+        // 被新启动取代的旧请求不能清理新请求的流式状态。
+        if (mountedRef.current && abortRef.current === controller) {
+          abortRef.current = null;
+          setIsStreaming(false);
+          setStreamingContent("");
+        }
       }
     },
-    [input, isStreaming, plugin, ctx, activeSession, activeNoteFile, persistSessions]
+    [input, isStreaming, plugin, ctx, activeSession, activeNoteFile, activeNoteIsSensitive, persistSessions]
   );
 
   // External launch requests
-  useEffect(() => {
-    if (!pendingLaunch || pendingLaunch.id === handledLaunchRef.current) return;
-    handledLaunchRef.current = pendingLaunch.id;
-
-    const opts = pendingLaunch.options;
-    const srcFile = pendingLaunch.sourceFile ?? plugin.getLastActiveMarkdownFile();
+  const launchHandler = (launch: PendingLaunch) => {
+    const opts = launch.options;
+    const srcFile = launch.sourceFile ?? plugin.getLastActiveMarkdownFile();
     if (srcFile) setActiveNoteFile(srcFile);
 
     if (opts.initialTab === "agents") {
       setActiveTab("agents");
-      runAgentScan(true);
+      void runAgentScan(true);
       return;
     }
 
@@ -844,15 +914,21 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
         setSessions((prev) => [targetSession, ...prev].slice(0, 20));
         setActiveSessionId(targetSession.id);
       }
-      setTimeout(() => {
-        handleSend(opts.prompt, nextCtx, targetSession, srcFile);
-      }, 30);
+      void handleSend(opts.prompt, nextCtx, targetSession, srcFile);
     } else if (opts.prompt) {
       setInput(opts.prompt);
-      setTimeout(() => textareaRef.current?.focus(), 40);
+      textareaRef.current?.focus();
     } else {
-      setTimeout(() => textareaRef.current?.focus(), 40);
+      textareaRef.current?.focus();
     }
+  };
+  const launchHandlerRef = useRef(launchHandler);
+  // 先发布最新上下文和发送函数，再消费一次性启动请求；普通重渲染不重放请求。
+  useEffect(() => { launchHandlerRef.current = launchHandler; });
+  useEffect(() => {
+    if (!pendingLaunch || pendingLaunch.id === handledLaunchRef.current) return;
+    handledLaunchRef.current = pendingLaunch.id;
+    launchHandlerRef.current(pendingLaunch);
   }, [pendingLaunch]);
 
   const handleStop = () => {
@@ -867,11 +943,15 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
     setActiveTab("chat");
     setErrorText(null);
     setExcludedSensitive([]);
-    setTimeout(() => textareaRef.current?.focus(), 30);
+
   };
 
-  const handleClearSession = async () => {
-    if (isStreaming) handleStop();
+  const handleClearSession = uiAction(async () => {
+    // 清空与手动停止不同：丢弃旧回复，避免停止回调把刚清空的消息恢复。
+    abortRef.current?.abort("session-cleared");
+    abortRef.current = null;
+    setIsStreaming(false);
+    setStreamingContent("");
     if (!activeSession) return;
     const cleared: AIChatSession = {
       ...activeSession,
@@ -882,9 +962,15 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
     const next = sessions.map((s) => (s.id === cleared.id ? cleared : s));
     setSessions(next);
     setErrorText(null);
-    await persistSessions(next);
+    try {
+      await persistSessions(next);
+    } catch (err) {
+      // 清空未保存成功时恢复旧记录；用户之后的新操作保持优先。
+      setSessions((current) => current === next ? sessions : current);
+      throw err;
+    }
     new Notice("已清空当前对话");
-  };
+  }, "AI 操作失败，请重试并确认更改已保存");
 
   const handleQuickPrompt = (qp: QuickPromptDef) => {
     const nextCtx: ContextState = {
@@ -895,15 +981,15 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
       includeHealth: qp.ctx.includeHealth ?? ctx.includeHealth,
     };
     setCtx(nextCtx);
-    handleSend(qp.prompt, nextCtx);
+    void handleSend(qp.prompt, nextCtx);
   };
 
-  const handleCopyMessage = async (text: string) => {
+  const handleCopyMessage = uiAction(async (text: string) => {
     await navigator.clipboard.writeText(text);
     new Notice("已复制回复内容");
-  };
+  }, "AI 操作失败，请重试并确认更改已保存");
 
-  const handleInsertToNote = async (text: string) => {
+  const handleInsertToNote = uiAction(async (text: string) => {
     const mdLeaves = plugin.app.workspace.getLeavesOfType("markdown");
     let targetLeaf = mdLeaves.find((l) => {
       const view = l.view;
@@ -927,18 +1013,18 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
     }
 
     new Notice("请先打开一篇 Markdown 笔记再执行插入");
-  };
+  }, "AI 操作失败，请重试并确认更改已保存");
 
-  const handleSaveToMemo = async (text: string) => {
+  const handleSaveToMemo = uiAction(async (text: string) => {
     await plugin.captureService.capture({
       type: "memo",
       content: `${text.trim()} #AI副驾驶`,
       openAfter: false,
     });
     plugin.refreshOpenViews();
-  };
+  }, "AI 操作失败，请重试并确认更改已保存");
 
-  const handleSaveAsNewNote = async (text: string) => {
+  const handleSaveAsNewNote = uiAction(async (text: string) => {
     const today = formatDate();
     const firstLine =
       text
@@ -965,7 +1051,7 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
     const created = await plugin.app.vault.create(targetPath, md);
     await plugin.app.workspace.getLeaf(false).openFile(created);
     new Notice(`已存为新笔记：${created.path}`);
-  };
+  }, "AI 操作失败，请重试并确认更改已保存");
 
   const pickerResults = useMemo(() => {
     if (!pickerOpen) return [];
@@ -1034,7 +1120,7 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
               className={`vp-segmented-btn ${activeTab === "agents" ? "is-active" : ""}`}
               onClick={() => {
                 setActiveTab("agents");
-                if (agents.length === 0) runAgentScan(true);
+                if (agents.length === 0) void runAgentScan(true);
               }}
             >
               <Icon name="cpu" size={12} />
@@ -1122,7 +1208,7 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
                 <button
                   type="button"
                   className="vp-btn vp-btn-sm vp-btn-primary"
-                  onClick={() => applyDetectedAgent(recommendation.primary, true)}
+                  onClick={uiAction(() => applyDetectedAgent(recommendation.primary, true), "操作失败，请重试并确认更改已保存")}
                 >
                   <Icon name="zap" size={13} />
                   <span>一键启用推荐方案</span>
@@ -1140,7 +1226,7 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
               <button
                 type="button"
                 className="vp-btn vp-btn-sm"
-                onClick={() => runAgentScan(true)}
+                onClick={() => { void runAgentScan(true); }}
                 disabled={scanningAgents}
               >
                 <Icon name="refresh-cw" size={13} />
@@ -1259,7 +1345,7 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
                                 className={`vp-btn vp-btn-xs ${
                                   isCurrent ? "" : "vp-btn-primary"
                                 }`}
-                                onClick={() => applyDetectedAgent(agent, true)}
+                                onClick={uiAction(() => applyDetectedAgent(agent, true), "操作失败，请重试并确认更改已保存")}
                               >
                                 <Icon name={isCurrent ? "check" : "zap"} size={12} />
                                 <span>{isCurrent ? "使用中 · 去对话" : "一键启用"}</span>
@@ -1280,10 +1366,10 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
                                 <button
                                   type="button"
                                   className="vp-btn vp-btn-xs"
-                                  onClick={async () => {
+                                  onClick={uiAction(async () => {
                                     await navigator.clipboard.writeText(agent.installCmd!);
                                     new Notice(`已复制安装命令：${agent.installCmd}`);
-                                  }}
+                                  }, "操作失败，请重试并确认更改已保存")}
                                 >
                                   <Icon name="copy" size={12} />
                                   <span>复制安装命令</span>
@@ -1497,7 +1583,7 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
                     className="vp-btn vp-btn-primary"
                     onClick={() => {
                       setActiveTab("agents");
-                      runAgentScan(true);
+                      void runAgentScan(true);
                     }}
                   >
                     <Icon name="cpu" size={14} />
@@ -1547,7 +1633,7 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
                       ) : (
                         <MarkdownMessageBody
                           content={m.content}
-                          onOpenWikiLink={handleOpenWikiLink}
+                          onOpenWikiLink={uiAction(handleOpenWikiLink, "操作失败，请重试并确认更改已保存")}
                         />
                       )}
                     </div>
@@ -1604,7 +1690,7 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
                       {streamingContent ? (
                         <MarkdownMessageBody
                           content={streamingContent}
-                          onOpenWikiLink={handleOpenWikiLink}
+                          onOpenWikiLink={uiAction(handleOpenWikiLink, "操作失败，请重试并确认更改已保存")}
                         />
                       ) : (
                         <div className="vp-ai-msg-body">
@@ -1639,7 +1725,7 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
                   className="vp-btn vp-btn-xs"
                   onClick={() => {
                     setActiveTab("agents");
-                    runAgentScan(true);
+                    void runAgentScan(true);
                   }}
                 >
                   接入中心
@@ -1661,7 +1747,7 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
-                    handleSend();
+                    void handleSend();
                   }
                 }}
               />
@@ -1703,7 +1789,7 @@ const AICopilotApp: React.FC<CopilotAppProps> = ({
                   <button
                     type="button"
                     className="vp-ai-send-btn"
-                    onClick={() => handleSend()}
+                    onClick={uiAction(() => handleSend(), "操作失败，请重试并确认更改已保存")}
                     disabled={!input.trim()}
                   >
                     <Icon name="send" size={12} />
