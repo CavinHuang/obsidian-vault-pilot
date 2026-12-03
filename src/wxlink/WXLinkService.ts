@@ -7,6 +7,7 @@ import { IlinkClient, type PollResult, isVideoExt, sleep } from "./core/ilink";
 import type { InboundMessage, OutboundAttachment } from "./core/types";
 import { UndiciTransport } from "./core/transport-undici";
 import { NodeTransport } from "./core/transport-node";
+import { ObsidianTransport } from "./core/transport-obsidian";
 import { StateStore, type BotState } from "./core/store";
 import {
   appendOutbound,
@@ -19,7 +20,10 @@ import {
   type ImportResult,
 } from "./core/importer";
 import { WXLinkAgentBridge } from "./WXLinkAgentBridge";
+import { WXLinkArticleTranslatePipeline } from "./WXLinkArticleTranslatePipeline";
 import { ensureAgentGuide } from "./core/agent-guide";
+import type { ExportedImagePage } from "../features/ArticleImageExporter";
+import { sanitizeFileName as sanitizeShareFileName } from "../utils/paths";
 import type { LoginOutcome } from "./core/qrlogin";
 import { QrLoginModal } from "./qr-modal";
 import { Outbox } from "./outbox";
@@ -85,6 +89,7 @@ export class WXLinkService {
    * undici but completes through Node's https stack. */
   private transport = new UndiciTransport();
   private articleTransport = new NodeTransport();
+  private obsidianTransport = new ObsidianTransport();
   private polling = false;
   private stopRequested = false;
   private pollGeneration = 0;
@@ -92,10 +97,12 @@ export class WXLinkService {
   private stateListeners = new Set<() => void>();
   private outbox: Outbox | null = null;
   readonly agentBridge: WXLinkAgentBridge;
+  readonly translatePipeline: WXLinkArticleTranslatePipeline;
 
   constructor(private plugin: VaultPilotPlugin) {
     this.app = plugin.app;
     this.agentBridge = new WXLinkAgentBridge(plugin, this);
+    this.translatePipeline = new WXLinkArticleTranslatePipeline(plugin, this);
   }
 
   get settings(): WXLinkSettings {
@@ -125,6 +132,7 @@ export class WXLinkService {
 
   dispose(): void {
     this.agentBridge.dispose();
+    this.translatePipeline.dispose();
     this.disconnect();
     this.transport.shutdown();
     if (this.store) void this.store.saveNow();
@@ -281,6 +289,7 @@ export class WXLinkService {
   }
 
   disconnect(): void {
+    this.translatePipeline.cancel();
     this.stopAllTyping().catch(() => {});
     this.stopRequested = true;
     this.pollGeneration++;
@@ -289,16 +298,19 @@ export class WXLinkService {
     this.setConn("disconnected");
   }
 
-  async sendDirectText(text: string): Promise<WXLinkSendOutcome> {
+  async sendDirectText(
+    text: string,
+    opts?: { to?: string; contextToken?: string; skipDailyNote?: boolean }
+  ): Promise<WXLinkSendOutcome> {
     const st = this.store.get();
-    const to = st.scannedUser.trim();
+    const to = (opts?.to ?? st.scannedUser).trim();
     if (!to || !st.token.trim()) {
       return { ok: false, errmsg: t("sendTest.notBound"), ret: 0, contextToken: "" };
     }
     const client = this.client ?? this.makeClient();
-    const contextToken = st.contextTokens[to] ?? "";
+    const contextToken = opts?.contextToken ?? st.contextTokens[to] ?? "";
     const res = await client.sendText(to, text, contextToken);
-    if (res.ok && this.settings.dailyNotes) {
+    if (res.ok && this.settings.dailyNotes && !opts?.skipDailyNote) {
       const now = Date.now();
       await ensureFolder(this.app, this.settings.inboxFolder);
       await appendOutbound(this.app, this.settings.inboxFolder, now, to, [
@@ -314,6 +326,134 @@ export class WXLinkService {
       ret: res.ret,
       contextToken,
     };
+  }
+
+  /** Uploads and sends an in-memory image buffer directly to WeChat via IlinkClient.sendMedia. */
+  async sendImageBytes(
+    name: string,
+    data: Uint8Array,
+    opts?: { to?: string; contextToken?: string; skipDailyNote?: boolean }
+  ): Promise<WXLinkSendOutcome> {
+    const st = this.store.get();
+    const to = (opts?.to ?? st.scannedUser).trim();
+    if (!to || !st.token.trim()) {
+      return { ok: false, errmsg: t("sendTest.notBound"), ret: 0, contextToken: "" };
+    }
+    const client = this.client ?? this.makeClient();
+    const contextToken = opts?.contextToken ?? st.contextTokens[to] ?? "";
+    const res = await client.sendMedia(to, { kind: "image", name, data }, contextToken);
+    if (res.ok && this.settings.dailyNotes && !opts?.skipDailyNote) {
+      const now = Date.now();
+      await ensureFolder(this.app, this.settings.inboxFolder);
+      await appendOutbound(this.app, this.settings.inboxFolder, now, to, [
+        `**${timeOfDay(now)}** · ${t("importer.sent")}`,
+        "",
+        ...quoteBlock(`[分享图片] ${name}`),
+      ]);
+    }
+    if (res.ok) this.notifyChange();
+    return {
+      ok: res.ok,
+      errmsg: res.errmsg.trim() || res.raw || "",
+      ret: res.ret,
+      contextToken,
+    };
+  }
+
+  /** Uploads and sends an in-memory binary file directly to WeChat (preserves lossless PNG quality). */
+  async sendFileBytes(
+    name: string,
+    data: Uint8Array,
+    opts?: { to?: string; contextToken?: string; skipDailyNote?: boolean }
+  ): Promise<WXLinkSendOutcome> {
+    const st = this.store.get();
+    const to = (opts?.to ?? st.scannedUser).trim();
+    if (!to || !st.token.trim()) {
+      return { ok: false, errmsg: t("sendTest.notBound"), ret: 0, contextToken: "" };
+    }
+    const client = this.client ?? this.makeClient();
+    const contextToken = opts?.contextToken ?? st.contextTokens[to] ?? "";
+    const res = await client.sendMedia(to, { kind: "file", name, data }, contextToken);
+    if (res.ok && this.settings.dailyNotes && !opts?.skipDailyNote) {
+      const now = Date.now();
+      await ensureFolder(this.app, this.settings.inboxFolder);
+      await appendOutbound(this.app, this.settings.inboxFolder, now, to, [
+        `**${timeOfDay(now)}** · ${t("importer.sent")}`,
+        "",
+        ...quoteBlock(`[高清长图文件] ${name}`),
+      ]);
+    }
+    if (res.ok) this.notifyChange();
+    return {
+      ok: res.ok,
+      errmsg: res.errmsg.trim() || res.raw || "",
+      ret: res.ret,
+      contextToken,
+    };
+  }
+
+  /** Sends exported PNG share image(s) to WeChat: single image if <=12000px & <=8MB, lossless file if taller, or ordered batch if paged. */
+  async sendImagesToWeChat(
+    pages: ExportedImagePage[],
+    baseTitle: string,
+    opts?: {
+      to?: string;
+      contextToken?: string;
+      maxImages?: number;
+      delayMs?: number;
+      signal?: AbortSignal;
+      onProgress?: (sent: number, total: number) => void;
+    }
+  ): Promise<{ sent: number; total: number; truncated: number; sentAsFile: boolean; errors: string[] }> {
+    opts?.signal?.throwIfAborted();
+    const safeBase = sanitizeShareFileName(baseTitle) || "share";
+    if (pages.length === 1) {
+      const page = pages[0];
+      const useLosslessFile = page.height > 12000 || page.arrayBuffer.byteLength > 8 * 1024 * 1024;
+      const filename = useLosslessFile ? `${safeBase}-bilingual.png` : `${safeBase}.png`;
+      const bytes = new Uint8Array(page.arrayBuffer);
+      const outcome = useLosslessFile
+        ? await this.sendFileBytes(filename, bytes, { to: opts?.to, contextToken: opts?.contextToken })
+        : await this.sendImageBytes(filename, bytes, { to: opts?.to, contextToken: opts?.contextToken });
+      opts?.onProgress?.(1, 1);
+      return outcome.ok
+        ? { sent: 1, total: 1, truncated: 0, sentAsFile: useLosslessFile, errors: [] }
+        : {
+            sent: 0,
+            total: 1,
+            truncated: 0,
+            sentAsFile: useLosslessFile,
+            errors: [outcome.errmsg || "发送失败"],
+          };
+    }
+
+    const cap = opts?.maxImages && opts.maxImages > 0 ? opts.maxImages : pages.length;
+    const limit = Math.min(pages.length, cap);
+    const truncated = Math.max(0, pages.length - limit);
+    const delayMs = opts?.delayMs ?? 650;
+    const errors: string[] = [];
+    let sent = 0;
+
+    for (let i = 0; i < limit; i++) {
+      opts?.signal?.throwIfAborted();
+      const suffix = `-${String(i + 1).padStart(2, "0")}`;
+      const filename = `${safeBase}${suffix}.png`;
+      const outcome = await this.sendImageBytes(filename, new Uint8Array(pages[i].arrayBuffer), {
+        to: opts?.to,
+        contextToken: opts?.contextToken,
+      });
+      if (outcome.ok) {
+        sent++;
+      } else {
+        errors.push(`第 ${i + 1} 张: ${outcome.errmsg || "发送失败"}`);
+      }
+      opts?.onProgress?.(i + 1, limit);
+      if (i + 1 < limit && delayMs > 0) {
+        await sleep(delayMs);
+      }
+    }
+
+    return { sent, total: limit, truncated, sentAsFile: false, errors };
   }
 
   async sendTestMessage(text: string): Promise<WXLinkSendOutcome> {
@@ -506,7 +646,7 @@ export class WXLinkService {
         }
         if (generation !== this.pollGeneration || this.stopRequested) break;
 
-        if (typingFor && !this.agentBridge.isBusy()) {
+        if (typingFor && !this.agentBridge.isBusy() && !this.translatePipeline.isBusy()) {
           const tFor = typingFor;
           typingFor = "";
           await this.stopTypingFor(tFor);
@@ -558,6 +698,7 @@ export class WXLinkService {
   }
 
   private async handleInbound(msg: InboundMessage): Promise<ReceiptReplyInput[]> {
+    const generation = this.pollGeneration;
     const store = this.store;
     if (!store) return [];
 
@@ -609,9 +750,18 @@ export class WXLinkService {
           fetchArticles: this.settings.fetchArticles,
           linkFetchScope: this.settings.linkFetchScope,
           groupArticlesByAccount: this.settings.groupArticlesByAccount,
+          xTransport: this.obsidianTransport,
         });
       } catch (e) {
         new Notice(t("notice.importFailed", { err: String((e as Error)?.message ?? e) }));
+      }
+      if (generation === this.pollGeneration && !this.stopRequested &&
+          result?.articleAssets.length && this.settings.autoTranslateImages) {
+        this.translatePipeline.enqueueImportedArticles(result.articleAssets, {
+          from: msg.from,
+          contextToken: tok,
+          userText: msg.text,
+        });
       }
       if (this.settings.autoReply) {
         return [

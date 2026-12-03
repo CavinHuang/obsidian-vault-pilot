@@ -1,6 +1,7 @@
 /** Import messages into the vault: daily conversation note + attachment storage + article notes */
 import type { App } from 'obsidian';
 import { TFolder } from 'obsidian';
+import { parseXUrl } from '../../core/XArticleFetcher';
 import type { ArticleAsset, InboundMessage } from './types';
 import type { HttpTransport } from './http';
 import { extractLinks, fetchArticle, type HtmlParser } from './article';
@@ -9,8 +10,8 @@ import { t } from '../i18n';
 
 /** Article fetch budgets: generous enough that a healthy fetch never hits them,
  *  they only cap the pathological case. */
-const ARTICLE_LINK_BUDGET_MS = 30_000;
-const ARTICLE_PHASE_BUDGET_MS = 60_000;
+const ARTICLE_LINK_BUDGET_MS = 45_000;
+const ARTICLE_PHASE_BUDGET_MS = 90_000;
 
 export interface ImportSettings {
   inboxFolder: string; // inbox (daily notes)
@@ -25,6 +26,7 @@ export interface ImportSettings {
   linkFetchScope?: 'all' | 'linkOnly'; // omitted by older callers: fetch all links
   groupArticlesByAccount: boolean; // one subfolder per official account under articleFolder
   parseHtml?: HtmlParser; // injected in tests; the plugin uses the browser DOMParser
+  xTransport?: HttpTransport; // preferred transport for X/Twitter APIs & media (honors system proxy)
 }
 
 export interface ImportResult {
@@ -222,13 +224,15 @@ export async function importMessage(
     for (const url of links.slice(0, 5)) {
       try {
         const deadline = Math.min(Date.now() + ARTICLE_LINK_BUDGET_MS, phaseDeadline);
-        const info = await fetchArticle(transport, url, settings.parseHtml, deadline);
+        const info = await fetchArticle(transport, url, settings.parseHtml, deadline, settings.xTransport);
         const title = info.title;
         // optional per-account grouping: <articleFolder>/<account>/; article images always stay
         // inside the article tree in an assets subdir (chat attachments use attachmentFolder)
         const accountDir =
           settings.groupArticlesByAccount && info.account ? `/${sanitizeFileName(info.account)}` : '';
-        const notePath = `${settings.articleFolder}${accountDir}/${dayStamp(msg.timeMs)} ${sanitizeFileName(title)}.md`;
+        const xPost = parseXUrl(url);
+        const xSuffix = xPost ? ` (X ${xPost.kind} ${xPost.id})` : '';
+        const notePath = `${settings.articleFolder}${accountDir}/${dayStamp(msg.timeMs)} ${sanitizeFileName(title)}${xSuffix}.md`;
         const mediaFolder = `${settings.articleFolder}${accountDir}/assets`;
         if (await app.vault.adapter.exists(notePath)) {
           // re-sent link: overwrite with the freshly fetched content instead of

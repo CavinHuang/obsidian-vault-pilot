@@ -363,6 +363,39 @@ export class ReadingSettingsPopover {
       this.toggleReadingRail(checked)
     );
     auxSection.appendChild(toggles);
+
+    const actionRow = document.createElement("div");
+    actionRow.className = "vp-rp-action-row";
+
+    const splitTranslateBtn = document.createElement("button");
+    splitTranslateBtn.type = "button";
+    splitTranslateBtn.className = "vp-rp-action-btn";
+    splitTranslateBtn.textContent = "左右对照翻译";
+    splitTranslateBtn.addEventListener("click", () => {
+      this.close();
+      void this.plugin.openBilingualTranslateView();
+    });
+
+    const modalTranslateBtn = document.createElement("button");
+    modalTranslateBtn.type = "button";
+    modalTranslateBtn.className = "vp-rp-action-btn vp-rp-action-btn-sub";
+    modalTranslateBtn.textContent = "弹窗导出";
+    modalTranslateBtn.addEventListener("click", () => {
+      this.close();
+      this.plugin.openTranslationModalForActiveNote();
+    });
+
+    const imageExportBtn = document.createElement("button");
+    imageExportBtn.type = "button";
+    imageExportBtn.className = "vp-rp-action-btn vp-rp-action-btn-sub";
+    imageExportBtn.textContent = "导出图片";
+    imageExportBtn.addEventListener("click", () => {
+      this.close();
+      this.plugin.openShareImageExportForActiveNote();
+    });
+
+    actionRow.append(splitTranslateBtn, modalTranslateBtn, imageExportBtn);
+    pop.appendChild(actionRow);
   }
 
   private createSection(parent: HTMLElement, titleText: string, isTypography: boolean): HTMLElement {

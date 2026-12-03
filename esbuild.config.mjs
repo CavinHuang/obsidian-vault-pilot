@@ -7,6 +7,7 @@ import path from "path";
 const prod = process.argv.includes("production");
 const shouldDeploy = process.argv.includes("--deploy");
 const vaultPluginDir = process.env.VAULT_PLUGIN_DIR?.trim();
+const bundledNotices = await fs.readFile(new URL("./THIRD_PARTY_NOTICES.md", import.meta.url), "utf8");
 if (shouldDeploy && (!prod || !vaultPluginDir)) {
   throw new Error("Deployment requires production mode and VAULT_PLUGIN_DIR pointing to your vault's plugin directory.");
 }
@@ -44,7 +45,7 @@ const context = await esbuild.context({
   format: "cjs",
   target: "es2022",
   banner: {
-    js: "const { setTimeout, clearTimeout, setInterval, clearInterval } = require('node:timers'); const { performance } = require('node:perf_hooks');",
+    js: `/*!\n${bundledNotices}\n*/\nconst { setTimeout, clearTimeout, setInterval, clearInterval } = require('node:timers'); const { performance } = require('node:perf_hooks');`,
   },
   logLevel: "info",
   sourcemap: prod ? false : "inline",

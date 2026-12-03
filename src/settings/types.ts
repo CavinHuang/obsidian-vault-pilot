@@ -363,6 +363,11 @@ export interface WXLinkAgentSettings {
   timeoutSec: number;
 }
 
+export type WXLinkTranslateTriggerMode = "auto-foreign" | "keyword-only";
+export type WXLinkTranslateImageLayout = "bilingual-zh" | "bilingual-stacked" | "bilingual-split";
+export type WXLinkTranslateImageTheme = "obsidian" | "paper" | "warm" | "dark" | "frame";
+export type WXLinkTranslateImagePagination = "single-long" | "auto-long" | "paged";
+
 export interface WXLinkSettings {
   language: WXLinkLanguage;
   enabled: boolean;
@@ -380,6 +385,12 @@ export interface WXLinkSettings {
   autoImport: boolean;
   notifyOnMessage: boolean;
   autoReply: boolean;
+  autoTranslateImages: boolean;
+  translateTriggerMode: WXLinkTranslateTriggerMode;
+  translateImageLayout: WXLinkTranslateImageLayout;
+  translateImageTheme: WXLinkTranslateImageTheme;
+  translateImagePagination: WXLinkTranslateImagePagination;
+  translateMaxImages: number;
   agent: WXLinkAgentSettings;
 }
 

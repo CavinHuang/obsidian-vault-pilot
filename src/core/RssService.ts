@@ -1,4 +1,5 @@
 import { uiAction } from "../utils/uiAction";
+import { isIP } from "node:net";
 import {
   htmlToMarkdown,
   normalizePath,
@@ -26,6 +27,13 @@ import {
   unwrapWechatImageProxyUrl,
   unwrapWechatProxyUrl,
 } from "./RssParser";
+import {
+  buildXImageDownloadCandidates,
+  fetchJinaMarkdown,
+  fetchXContent,
+  isXUrl,
+  XTextFetcher,
+} from "./XArticleFetcher";
 
 export interface RssFeedFetchState {
   etag?: string;
@@ -1855,7 +1863,22 @@ export class RssService {
     return items;
   }
 
+  private createXTextFetcher(): XTextFetcher {
+    return async (targetUrl, headers, timeoutMs) => {
+      const resp = await this.requestWithTimeout(targetUrl, headers, timeoutMs);
+      return { status: resp.status, text: resp.text || "" };
+    };
+  }
+
   async fetchFullArticleMarkdown(url: string): Promise<string> {
+    if (isXUrl(url)) {
+      const xRes = await fetchXContent(url, this.createXTextFetcher(), {
+        timeoutMs: 15_000,
+        imageTokenMode: "markdown",
+      });
+      return xRes.markdown;
+    }
+
     const resp = await this.requestWithTimeout(
       url,
       {
@@ -1873,6 +1896,64 @@ export class RssService {
       throw new Error("未能提取到有效正文内容");
     }
     return md;
+  }
+
+  async fetchWebClip(url: string): Promise<{ title: string; markdown: string }> {
+    const cleanUrl = url.trim();
+    const parsedUrl = new URL(cleanUrl);
+    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+      throw new Error("请先输入有效的 http(s):// 链接");
+    }
+    const fetcher = this.createXTextFetcher();
+    if (isXUrl(cleanUrl)) {
+      const xRes = await fetchXContent(cleanUrl, fetcher, {
+        timeoutMs: 15_000,
+        imageTokenMode: "markdown",
+      });
+      const localized = await this.localizeXImagesInMarkdown(xRes.markdown, xRes.imageUrls);
+      return { title: xRes.title, markdown: localized };
+    }
+
+    try {
+      const resp = await this.requestWithTimeout(
+        cleanUrl,
+        {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        },
+        12_000
+      );
+      if (resp.status >= 200 && resp.status < 300 && resp.text) {
+        const md = extractArticleMarkdownFromHtml(resp.text, cleanUrl);
+        if (md) {
+          let title = "";
+          try {
+            const doc = new DOMParser().parseFromString(resp.text, "text/html");
+            title =
+              doc.querySelector('meta[property="og:title"]')?.getAttribute("content")?.trim() ||
+              doc.title?.trim() ||
+              "";
+          } catch {
+            title = "";
+          }
+          return { title, markdown: md };
+        }
+      }
+    } catch {
+      // fall through to Jina Reader fallback
+    }
+
+    const hostname = parsedUrl.hostname.replace(/\.$/, "");
+    if (hostname.includes(".") && !isIP(hostname) && !/\.(?:local|localhost|internal|lan|home\.arpa)$/.test(hostname) &&
+        !parsedUrl.username && !parsedUrl.password && !parsedUrl.search && !parsedUrl.hash) {
+      const jina = await fetchJinaMarkdown(cleanUrl, fetcher, {
+        timeoutMs: 12_000,
+        imageTokenMode: "markdown",
+      });
+      if (jina) return { title: jina.title, markdown: jina.markdown };
+    }
+    throw new Error("未能从该网页提取到有效正文内容");
   }
 
   markRead(itemId: string, read = true): void {
@@ -2148,7 +2229,11 @@ export class RssService {
     if (!bodyMarkdown && !item.contentHtml && !this.cache.remoteBodies[item.id]) {
       await this.ensureBodiesStoreLoaded();
     }
-    const body = (bodyMarkdown || this.getItemMarkdownBody(item)).trim();
+    const rawBody = (bodyMarkdown || this.getItemMarkdownBody(item)).trim();
+    const body =
+      isXUrl(item.link) || /https?:\/\/(?:[a-z0-9-]+\.)*twimg\.com\//i.test(rawBody)
+        ? await this.localizeXImagesInMarkdown(rawBody)
+        : rawBody;
     const parts: string[] = [];
     parts.push(`- 订阅源：${item.channelName}`);
     if (item.author) parts.push(`- 作者：${item.author}`);
@@ -2165,6 +2250,94 @@ export class RssService {
       url: item.link,
       content: parts.join("\n"),
       openAfter,
+    });
+  }
+
+  private async localizeXImagesInMarkdown(markdown: string, extraUrls: string[] = []): Promise<string> {
+    const found = new Set<string>(extraUrls);
+    const imgRe = /!\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/g;
+    let m: RegExpExecArray | null;
+    while ((m = imgRe.exec(markdown)) !== null) {
+      if (/^https?:\/\/([a-z0-9-]+\.)*twimg\.com\//i.test(m[1])) {
+        found.add(m[1]);
+      }
+    }
+    const urls = Array.from(found).slice(0, 30);
+    if (urls.length === 0) return markdown;
+
+    const clipFolder = normalizePath(this.plugin.settings.clipFolder || "剪藏文件");
+    const mediaFolder = normalizePath(`${clipFolder}/assets`);
+    try {
+      await ensureFolderExists(this.plugin.app, mediaFolder);
+    } catch {
+      return markdown;
+    }
+
+    const dayPrefix = new Date().toISOString().slice(0, 10);
+    const localPathByUrl = new Map<string, string>();
+    let cursor = 0;
+    const workerCount = Math.min(5, urls.length);
+
+    const downloadOne = async (rawUrl: string): Promise<string | null> => {
+      let hash = 2166136261;
+      for (let i = 0; i < rawUrl.length; i++) {
+        hash ^= rawUrl.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+      }
+      const shortHash = (hash >>> 0).toString(36);
+      const candidates = buildXImageDownloadCandidates(rawUrl);
+      for (const candidate of candidates) {
+        const timeoutMs = candidates.length > 1 && candidate === candidates[0] ? 5_000 : 10_000;
+        try {
+          const resp = await this.requestWithTimeout(
+            candidate,
+            {
+              "User-Agent":
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+            },
+            timeoutMs
+          );
+          const bytes = resp.arrayBuffer;
+          if (resp.status === 200 && bytes && bytes.byteLength > 0) {
+            const ct = String(resp.headers?.["content-type"] || resp.headers?.["Content-Type"] || "").toLowerCase();
+            let ext = "jpg";
+            if (ct.includes("png")) ext = "png";
+            else if (ct.includes("webp")) ext = "webp";
+            else if (ct.includes("gif")) ext = "gif";
+            else {
+              const extMatch = /\.([a-z0-9]+)(?:[?#]|$)/i.exec(rawUrl);
+              const candidateExt = extMatch?.[1]?.toLowerCase() ?? "";
+              if (["jpg", "jpeg", "png", "webp", "gif"].includes(candidateExt)) {
+                ext = candidateExt === "jpeg" ? "jpg" : candidateExt;
+              }
+            }
+            const destPath = normalizePath(`${mediaFolder}/x-${dayPrefix}-${shortHash}.${ext}`);
+            if (!(await this.plugin.app.vault.adapter.exists(destPath))) {
+              await this.plugin.app.vault.adapter.writeBinary(destPath, bytes);
+            }
+            return destPath;
+          }
+        } catch {
+          // try next candidate
+        }
+      }
+      return null;
+    };
+
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (cursor < urls.length) {
+          const targetUrl = urls[cursor++];
+          const saved = await downloadOne(targetUrl);
+          if (saved) localPathByUrl.set(targetUrl, saved);
+        }
+      })
+    );
+
+    if (localPathByUrl.size === 0) return markdown;
+    return markdown.replace(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g, (full, _alt: string, imgUrl: string) => {
+      const saved = localPathByUrl.get(imgUrl);
+      return saved ? `![[${saved}]]` : full;
     });
   }
 

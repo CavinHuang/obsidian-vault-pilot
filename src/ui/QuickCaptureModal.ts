@@ -66,6 +66,8 @@ export class QuickCaptureModal extends Modal {
 
   private previewPathEl!: HTMLElement;
   private extraBox!: HTMLElement;
+  private titleInputEl: HTMLInputElement | null = null;
+  private isClosed = false;
   private tabButtons = new Map<CaptureTypeId, HTMLButtonElement>();
   private textarea!: HTMLTextAreaElement;
   private keyHandler: ((e: KeyboardEvent) => void) | null = null;
@@ -79,6 +81,7 @@ export class QuickCaptureModal extends Modal {
 
   onOpen(): void {
     const { contentEl } = this;
+    this.isClosed = false;
     contentEl.empty();
     contentEl.addClass("vp-modal");
     this.tabButtons.clear();
@@ -197,6 +200,8 @@ export class QuickCaptureModal extends Modal {
   onClose(): void {
     if (this.focusTimer !== null) this.contentEl.win.clearTimeout(this.focusTimer);
     this.focusTimer = null;
+    this.isClosed = true;
+    this.titleInputEl = null;
     if (this.keyHandler) {
       this.contentEl.win.removeEventListener("keydown", this.keyHandler);
       this.keyHandler = null;
@@ -215,6 +220,7 @@ export class QuickCaptureModal extends Modal {
 
   private renderExtraFields(): void {
     this.extraBox.empty();
+    this.titleInputEl = null;
     const meta = CAPTURE_TYPES.find((c) => c.id === this.selectedType)!;
     this.textarea.placeholder = meta.placeholder;
 
@@ -229,6 +235,7 @@ export class QuickCaptureModal extends Modal {
             ? "工作文档标题"
             : "剪藏文章标题",
       });
+      this.titleInputEl = titleInput;
       titleInput.value = this.titleVal;
       titleInput.addEventListener("input", () => {
         this.titleVal = titleInput.value;
@@ -275,13 +282,55 @@ export class QuickCaptureModal extends Modal {
     }
 
     if (this.selectedType === "clip") {
-      const urlInput = this.extraBox.createEl("input", {
+      const row = this.extraBox.createDiv({ cls: "vp-capture-row vp-capture-clip-row" });
+      const urlInput = row.createEl("input", {
         type: "text",
         cls: "vp-input",
-        placeholder: "来源网页链接 https://...",
+        placeholder: "来源网页链接（支持 x.com / 公众号 / 网页）https://...",
       });
       urlInput.value = this.urlVal;
       urlInput.addEventListener("input", () => (this.urlVal = urlInput.value));
+
+      const fetchBtn = row.createEl("button", {
+        type: "button",
+        text: "抓取正文",
+        cls: "vp-btn vp-btn-ghost",
+        attr: { title: "自动抓取网页或 x.com 推文/长文章正文并填充" },
+      });
+      fetchBtn.addEventListener("click", async () => {
+        const targetUrl = this.urlVal.trim();
+        if (!/^https?:\/\//i.test(targetUrl)) {
+          new Notice("请先输入有效的 http(s):// 链接");
+          return;
+        }
+        const initialContent = this.contentVal;
+        fetchBtn.disabled = true;
+        fetchBtn.setText("抓取中…");
+        try {
+          const fetched = await this.plugin.rssService.fetchWebClip(targetUrl);
+          if (this.isClosed || !fetchBtn.isConnected || this.urlVal.trim() !== targetUrl ||
+              this.contentVal !== initialContent) return;
+          if (!this.titleVal.trim() && fetched.title) {
+            this.titleVal = fetched.title;
+            if (this.titleInputEl) this.titleInputEl.value = fetched.title;
+          }
+          if (fetched.markdown) {
+            this.contentVal = fetched.markdown;
+            this.textarea.value = fetched.markdown;
+          }
+          this.updatePreview();
+          new Notice("已抓取正文内容，可直接保存剪藏");
+        } catch (err) {
+          if (!this.isClosed && fetchBtn.isConnected && this.urlVal.trim() === targetUrl) {
+            new Notice(err instanceof Error ? err.message : "抓取网页正文失败");
+          }
+        } finally {
+          if (!this.isClosed) {
+            fetchBtn.disabled = false;
+            fetchBtn.setText("抓取正文");
+          }
+        }
+      });
     }
   }
 

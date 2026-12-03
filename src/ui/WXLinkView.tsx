@@ -218,6 +218,7 @@ const WXLinkApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: number }> =
       | "dailyNotes"
       | "fetchArticles"
       | "groupArticlesByAccount"
+      | "autoTranslateImages"
       | "autoReply"
       | "notifyOnMessage"
       | "deleteOutboxAfterSend",
@@ -773,6 +774,7 @@ const WXLinkApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: number }> =
                     ["dailyNotes", "写入每日对话记录（YYYY-MM-DD.md）"],
                     ["fetchArticles", "自动抓取消息中的链接为 Markdown 文章"],
                     ["groupArticlesByAccount", "公众号文章按账号分目录存放"],
+                    ["autoTranslateImages", "英文文章入库后自动 AI 翻译并回传精读图到微信"],
                     ["autoReply", "入库后自动在微信回复确认回执"],
                     ["notifyOnMessage", "收到新消息时弹出系统通知"],
                     ["deleteOutboxAfterSend", "发件箱发送成功后自动删除原文件"],
@@ -781,6 +783,7 @@ const WXLinkApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: number }> =
                     | "dailyNotes"
                     | "fetchArticles"
                     | "groupArticlesByAccount"
+                    | "autoTranslateImages"
                     | "autoReply"
                     | "notifyOnMessage"
                     | "deleteOutboxAfterSend",

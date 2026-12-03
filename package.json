@@ -15,6 +15,7 @@
     "lint:review": "eslint ."
   },
   "dependencies": {
+    "modern-screenshot": "4.7.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "undici": "6.29.1"

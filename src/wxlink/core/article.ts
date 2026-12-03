@@ -1,6 +1,7 @@
 /** Official-account/web article fetch: full body to markdown, inline images downloaded */
 import type { HttpTransport } from './http';
 import { bodyTextAuto } from './http';
+import { buildXImageDownloadCandidates, fetchXContent, isXUrl } from '../../core/XArticleFetcher';
 
 const UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
@@ -56,9 +57,43 @@ export async function fetchArticle(
   url: string,
   parseHtml?: HtmlParser,
   deadline = Infinity,
+  xTransport?: HttpTransport,
 ): Promise<ArticleInfo> {
   const budget = Math.min(PAGE_TIMEOUT_MS, deadline - Date.now());
   if (budget <= 0) throw new Error('article fetch deadline exceeded');
+  if (isXUrl(url)) {
+    const activeTransport = xTransport ?? transport;
+    const X_ARTICLE_IMAGE_CAP = 30;
+    const xFetcher = async (
+      targetUrl: string,
+      headers: Record<string, string>,
+      timeoutMs: number,
+    ): Promise<{ status: number; text: string }> => {
+      const left = deadline - Date.now();
+      if (left <= 0) throw new Error('article fetch deadline exceeded');
+      const resp = await activeTransport.get(targetUrl, headers, Math.min(timeoutMs, left));
+      return { status: resp.status, text: await bodyTextAuto(resp) };
+    };
+    const xInfo = await fetchXContent(url, xFetcher, {
+      timeoutMs: budget,
+      imageTokenMode: 'wxlink',
+      maxImages: X_ARTICLE_IMAGE_CAP,
+    });
+    const xImages: ArticleImage[] = xInfo.imageUrls.slice(0, X_ARTICLE_IMAGE_CAP).map((imgUrl) => ({
+      url: imgUrl,
+      ext: imageExt(imgUrl),
+      data: null,
+    }));
+    await downloadImages(activeTransport, xImages, deadline);
+    return {
+      url: xInfo.url,
+      title: xInfo.title,
+      description: xInfo.description,
+      account: '',
+      markdown: xInfo.markdown,
+      images: xImages,
+    };
+  }
   const resp = await transport.get(
     url,
     {
@@ -203,32 +238,45 @@ function accountName(doc: Document): string {
  * and the remaining ones keep their remote link, so a slow CDN costs image
  * files but never the article note.
  */
-const IMAGE_CONCURRENCY = 3;
+const IMAGE_CONCURRENCY = 5;
 
 async function downloadImages(transport: HttpTransport, images: ArticleImage[], deadline: number): Promise<void> {
   let next = 0;
   const worker = async (): Promise<void> => {
     while (next < images.length) {
       const img = images[next++];
-      for (let attempt = 0; attempt < 2 && !img.data; attempt++) {
-        const left = deadline - Date.now();
-        if (left <= 0) {
-          console.warn(`wxlink: article image deadline reached, keeping remote link: ${img.url}`);
-          return;
-        }
-        if (attempt > 0) {
-          if (left < 3000) return; // no room for a backoff plus a retry
-          await sleep(1500);
-        }
-        try {
-          const resp = await transport.get(img.url, { 'User-Agent': UA }, Math.min(IMAGE_TIMEOUT_MS, deadline - Date.now()));
-          if (resp.status === 200) {
-            img.data = new Uint8Array(resp.body);
-          } else {
-            console.warn(`wxlink: article image HTTP ${resp.status}: ${img.url}`);
+      const candidates = buildXImageDownloadCandidates(img.url);
+      for (const candidateUrl of candidates) {
+        if (img.data) break;
+        const maxAttempts = candidates.length > 1 ? 1 : 2;
+        for (let attempt = 0; attempt < maxAttempts && !img.data; attempt++) {
+          const left = deadline - Date.now();
+          if (left <= 0) {
+            console.warn(`wxlink: article image deadline reached, keeping remote link: ${img.url}`);
+            return;
           }
-        } catch (e) {
-          console.warn(`wxlink: article image download failed: ${String((e as Error)?.message ?? e)}`, img.url);
+          if (attempt > 0) {
+            if (left < 3000) return;
+            await sleep(1500);
+          }
+          const perReqTimeout =
+            candidates.length > 1 && candidateUrl === candidates[0]
+              ? Math.min(5000, left)
+              : Math.min(IMAGE_TIMEOUT_MS, left);
+          try {
+            const resp = await transport.get(candidateUrl, { 'User-Agent': UA }, perReqTimeout);
+            const bytes = new Uint8Array(resp.body);
+            if (resp.status === 200 && bytes.byteLength > 0) {
+              img.data = bytes;
+            } else {
+              console.warn(`wxlink: article image HTTP ${resp.status}: ${candidateUrl}`);
+            }
+          } catch (e) {
+            console.warn(
+              `wxlink: article image download failed: ${String((e as Error)?.message ?? e)}`,
+              candidateUrl,
+            );
+          }
         }
       }
     }

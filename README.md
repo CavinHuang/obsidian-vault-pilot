@@ -96,6 +96,7 @@ Theme presets, accent colors, card styles, and cover options.
 - AI：按设置将提示词及所选笔记上下文发送给配置的服务，例如 OpenAI、DeepSeek、Anthropic、Gemini、OpenRouter、Moonshot、DashScope、智谱或自定义 API；Ollama 可连接本机服务。请先确认提供商的隐私政策和计费方式。
 - 语音转写：录音会发送给设置的 OpenAI 兼容转写端点，例如 OpenAI、Groq、SiliconFlow 或本地服务。
 - RSS：访问所配置的订阅源及其文章、图片地址；精选订阅功能使用 `https://rss.qiaomu.ai`。
+- X 与网页剪藏：抓取公开 X 链接时使用 FxTwitter、VxTwitter 或 Jina Reader，下载 X 图片失败时可通过 wsrv.nl 重试。普通网页直接抓取失败时，不含登录凭据、查询参数或片段的公开域名链接可交由 Jina Reader 提取。
 - 微信桥接：启用后使用微信 iLink 与 CDN 服务（`ilinkai.weixin.qq.com`、`novac2c.cdn.weixin.qq.com`）进行登录、消息与附件传输；使用 AI 回复时还会调用配置的 AI 后端。
 - 本机 CLI：检测 PATH 和用户主目录等库外位置中的 CLI 可执行文件，并运行用户选择的 Agent。Agent 可能依照自身配置访问库外文件或网络，请按对应 CLI 的权限与隐私设置使用。
 

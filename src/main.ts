@@ -45,6 +45,8 @@ import { InvalidFileScanner } from "./ai/InvalidFileScanner";
 import { LinkRecommender } from "./ai/LinkRecommender";
 import { TriageAssistant } from "./ai/TriageAssistant";
 import { DigestGenerator } from "./ai/DigestGenerator";
+import { TranslationCache } from "./ai/TranslationCache";
+import { TranslationService } from "./ai/TranslationService";
 import { ReadingRailManager } from "./features/ReadingRailManager";
 import { ReadingSettingsPopover } from "./features/ReadingSettingsPopover";
 import { NewTabLauncher } from "./features/NewTabLauncher";
@@ -71,11 +73,18 @@ import { WXLINK_FOLDER_KEYS, isValidSingleNoteMarker } from "./wxlink/helpers";
 import { buildSendFailure } from "./wxlink/i18n";
 import { QuickCaptureModal } from "./ui/QuickCaptureModal";
 import { FilingAdvisorModal, LinkSuggesterModal, SmartTriageModal } from "./ui/AIModals";
+import { TranslationModal } from "./ui/TranslationModal";
+import {
+  BilingualTranslateView,
+  VIEW_TYPE_BILINGUAL_TRANSLATE,
+} from "./ui/BilingualTranslateView";
+import { ShareImageExportModal } from "./ui/ShareImageExportModal";
 import { RecallModal, toggleClozeMaskInReadingView } from "./ui/RecallModal";
 
 export {
   VAULT_PILOT_AI_COPILOT_VIEW,
   VIEW_TYPE_AI_COPILOT,
+  VIEW_TYPE_BILINGUAL_TRANSLATE,
   VIEW_TYPE_SECRET_VAULT,
   VIEW_TYPE_TEMPO,
   VIEW_TYPE_RSS,
@@ -111,6 +120,8 @@ export default class VaultPilotPlugin extends Plugin {
   secretVaultService!: SecretVaultService;
   tempoService!: TempoService;
   aiProvider!: AIProvider;
+  translationCache!: TranslationCache;
+  translationService!: TranslationService;
   agentDetector!: AgentDetector;
   vaultContextBuilder!: VaultContextBuilder;
   filingAdvisor!: FilingAdvisor;
@@ -184,6 +195,12 @@ export default class VaultPilotPlugin extends Plugin {
       () => this.settings.ai,
       () => this.getVaultBasePath()
     );
+    this.translationService = new TranslationService(this.aiProvider);
+    const pluginDir = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
+    this.translationCache = new TranslationCache(
+      this.app.vault.adapter,
+      normalizePath(`${pluginDir}/translation-cache.json`),
+    );
     this.agentDetector = new AgentDetector(this.app, () => this.settings.ai);
     this.vaultContextBuilder = new VaultContextBuilder(this);
     this.filingAdvisor = new FilingAdvisor(
@@ -220,6 +237,10 @@ export default class VaultPilotPlugin extends Plugin {
     this.registerView(VIEW_TYPE_TEMPO, (leaf) => new TempoView(leaf, this));
     this.registerView(VIEW_TYPE_RSS, (leaf) => new RssReaderView(leaf, this));
     this.registerView(VIEW_TYPE_WXLINK, (leaf) => new WXLinkView(leaf, this));
+    this.registerView(
+      VIEW_TYPE_BILINGUAL_TRANSLATE,
+      (leaf) => new BilingualTranslateView(leaf, this)
+    );
 
     this.wxlinkInitPromise = this.wxlinkService.init().catch((err) => {
       console.error("[vault-pilot] wxlinkService.init failed", err);
@@ -609,6 +630,38 @@ export default class VaultPilotPlugin extends Plugin {
         new Notice(`全局磨砂模式：${labels[next]}`);
       }),
     });
+    this.addCommand({
+      id: "ai-open-bilingual-translate",
+      name: "AI 左右对照翻译当前笔记（悬浮还原）(Bilingual Side-by-Side Translation)",
+      callback: uiAction(() => this.openBilingualTranslateView()),
+    });
+    this.addCommand({
+      id: "export-note-as-share-image",
+      name: "导出当前笔记为分享图片 (Export Note as Share Image)",
+      callback: () => this.openShareImageExportForActiveNote(),
+    });
+    this.addCommand({
+      id: "ai-translate-note",
+      name: "AI 全文翻译当前笔记为中文 (AI Translate Note to Chinese)",
+      callback: () => this.openTranslationModalForActiveNote(),
+    });
+    this.addCommand({
+      id: "ai-translate-selection",
+      name: "AI 翻译选中内容为中文 (AI Translate Selection to Chinese)",
+      editorCheckCallback: (checking, editor, ctx) => {
+        const sel = editor.getSelection()?.trim();
+        if (!sel || !(ctx.file instanceof TFile)) return false;
+        if (!checking) {
+          new TranslationModal(this, {
+            mode: "selection",
+            file: ctx.file,
+            editor,
+            selectedText: sel,
+          }).open();
+        }
+        return true;
+      },
+    });
 
     // Editor context menu for Annotations + AI Copilot + Filing Advisor
     this.registerEvent(
@@ -645,8 +698,53 @@ export default class VaultPilotPlugin extends Plugin {
                 }))
               )
           );
+          menu.addItem((item) =>
+            item
+              .setTitle("VaultPilot AI：翻译选中内容为中文")
+              .setIcon("languages")
+              .onClick(() => {
+                if (info.file instanceof TFile) {
+                  new TranslationModal(this, {
+                    mode: "selection",
+                    file: info.file,
+                    editor,
+                    selectedText: sel,
+                  }).open();
+                }
+              })
+          );
         }
         if (info.file && info.file.extension === "md") {
+          menu.addItem((item) =>
+            item
+              .setTitle("VaultPilot AI：左右对照翻译（悬浮还原）")
+              .setIcon("columns-2")
+              .onClick(uiAction(async () => {
+                if (info.file instanceof TFile) {
+                  await this.openBilingualTranslateView(info.file);
+                }
+              }))
+          );
+          menu.addItem((item) =>
+            item
+              .setTitle("VaultPilot AI：全文翻译为中文")
+              .setIcon("languages")
+              .onClick(() => {
+                if (info.file instanceof TFile) {
+                  new TranslationModal(this, { mode: "article", file: info.file }).open();
+                }
+              })
+          );
+          menu.addItem((item) =>
+            item
+              .setTitle("VaultPilot：导出为分享图片")
+              .setIcon("image")
+              .onClick(() => {
+                if (info.file instanceof TFile) {
+                  this.openShareImageExportForActiveNote(info.file);
+                }
+              })
+          );
           menu.addItem((item) =>
             item
               .setTitle("VaultPilot AI：总结当前笔记")
@@ -670,10 +768,28 @@ export default class VaultPilotPlugin extends Plugin {
       })
     );
 
-    // File Explorer right-click menu for Document AI Filing Advisor
+    // File Explorer right-click menu for Document AI Filing Advisor & Translation
     this.registerEvent(
       this.app.workspace.on("file-menu", (menu, file) => {
         if (file instanceof TFile && file.extension === "md") {
+          menu.addItem((item) =>
+            item
+              .setTitle("VaultPilot AI：左右对照翻译（悬浮还原）")
+              .setIcon("columns-2")
+              .onClick(uiAction(() => this.openBilingualTranslateView(file)))
+          );
+          menu.addItem((item) =>
+            item
+              .setTitle("VaultPilot AI：全文翻译为中文")
+              .setIcon("languages")
+              .onClick(() => new TranslationModal(this, { mode: "article", file }).open())
+          );
+          menu.addItem((item) =>
+            item
+              .setTitle("VaultPilot：导出为分享图片")
+              .setIcon("image")
+              .onClick(() => this.openShareImageExportForActiveNote(file))
+          );
           menu.addItem((item) =>
             item
               .setTitle("VaultPilot：AI 建议文档归属")
@@ -1393,6 +1509,52 @@ export default class VaultPilotPlugin extends Plugin {
     this.readingSettingsPopover?.sync();
   }
 
+  openTranslationModalForActiveNote(): void {
+    const active = this.app.workspace.getActiveFile();
+    if (!(active instanceof TFile) || active.extension !== "md") {
+      new Notice("请先打开一篇 Markdown 笔记");
+      return;
+    }
+    new TranslationModal(this, { mode: "article", file: active }).open();
+  }
+
+  openShareImageExportForActiveNote(file?: TFile): void {
+    const active = this.app.workspace.getActiveFile();
+    const target =
+      file ??
+      (active instanceof TFile && active.extension === "md" ? active : this.getLastActiveMarkdownFile());
+    if (!(target instanceof TFile) || target.extension !== "md") {
+      new Notice("请先打开一篇 Markdown 笔记");
+      return;
+    }
+    new ShareImageExportModal(this, { source: "note", file: target }).open();
+  }
+
+  async openBilingualTranslateView(file?: TFile, autoStart = false): Promise<void> {
+    const active = this.app.workspace.getActiveFile();
+    const target =
+      file ??
+      (active instanceof TFile && active.extension === "md" ? active : this.getLastActiveMarkdownFile());
+    if (!(target instanceof TFile) || target.extension !== "md") {
+      new Notice("请先打开一篇 Markdown 笔记");
+      return;
+    }
+
+    const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_BILINGUAL_TRANSLATE);
+    let leaf = leaves[0];
+    if (!leaf) {
+      leaf = this.app.workspace.getLeaf(true);
+      await leaf.setViewState({
+        type: VIEW_TYPE_BILINGUAL_TRANSLATE,
+        active: true,
+      });
+    }
+    await this.app.workspace.revealLeaf(leaf);
+    if (leaf.view instanceof BilingualTranslateView) {
+      await leaf.view.openFile(target, { autoStart });
+    }
+  }
+
   async loadSettings(): Promise<void> {
     const saved = await this.loadData();
     const needsV2Migration = !saved?.designVersion || Number(saved.designVersion) < 2;
@@ -1845,6 +2007,44 @@ export default class VaultPilotPlugin extends Plugin {
     if (mergedWxlink.linkFetchScope !== "all" && mergedWxlink.linkFetchScope !== "linkOnly") {
       mergedWxlink.linkFetchScope = DEFAULT_WXLINK_SETTINGS.linkFetchScope;
     }
+    if (
+      mergedWxlink.translateTriggerMode !== "auto-foreign" &&
+      mergedWxlink.translateTriggerMode !== "keyword-only"
+    ) {
+      mergedWxlink.translateTriggerMode = DEFAULT_WXLINK_SETTINGS.translateTriggerMode;
+    }
+    if (
+      mergedWxlink.translateImageLayout !== "bilingual-zh" &&
+      mergedWxlink.translateImageLayout !== "bilingual-stacked" &&
+      mergedWxlink.translateImageLayout !== "bilingual-split"
+    ) {
+      mergedWxlink.translateImageLayout = DEFAULT_WXLINK_SETTINGS.translateImageLayout;
+    }
+    if (
+      mergedWxlink.translateImageTheme !== "obsidian" &&
+      mergedWxlink.translateImageTheme !== "paper" &&
+      mergedWxlink.translateImageTheme !== "warm" &&
+      mergedWxlink.translateImageTheme !== "dark" &&
+      mergedWxlink.translateImageTheme !== "frame"
+    ) {
+      mergedWxlink.translateImageTheme = DEFAULT_WXLINK_SETTINGS.translateImageTheme;
+    }
+    if (rawWx.translateImagePagination === undefined) {
+      this.pendingV2MigrationSave = true;
+    }
+    if (
+      mergedWxlink.translateImagePagination !== "single-long" &&
+      mergedWxlink.translateImagePagination !== "auto-long" &&
+      mergedWxlink.translateImagePagination !== "paged"
+    ) {
+      mergedWxlink.translateImagePagination = DEFAULT_WXLINK_SETTINGS.translateImagePagination;
+    }
+    mergedWxlink.translateMaxImages = clampNum(
+      mergedWxlink.translateMaxImages,
+      DEFAULT_WXLINK_SETTINGS.translateMaxImages,
+      1,
+      30,
+    );
     for (const key of WXLINK_FOLDER_KEYS) {
       mergedWxlink[key] = normalizePath(mergedWxlink[key] || DEFAULT_WXLINK_SETTINGS[key]);
     }

@@ -30,6 +30,10 @@ import {
   WXLinkAgentTriggerMode,
   WXLinkFetchScope,
   WXLinkLanguage,
+  WXLinkTranslateImageLayout,
+  WXLinkTranslateImagePagination,
+  WXLinkTranslateImageTheme,
+  WXLinkTranslateTriggerMode,
 } from "./types";
 import { VaultImagePickerModal } from "../ui/ImagePickerModal";
 import { RssManageModal } from "../ui/components/RssManageModal";
@@ -2216,6 +2220,94 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           await this.plugin.saveSettings();
         }))
       );
+
+    new Setting(wxBody)
+      .setName("外文文章自动翻译并回传图片")
+      .setDesc("微信发来外文文章（如英文 X 文章/博客）并抓取入库后，自动调用 AI 翻译并回传手机精读图到微信")
+      .addToggle((t) =>
+        t.setValue(wx.autoTranslateImages).onChange(async (val) => {
+          wx.autoTranslateImages = val;
+          await this.plugin.saveSettings();
+          this.display();
+        })
+      );
+
+    if (wx.autoTranslateImages) {
+      new Setting(wxBody)
+        .setName("自动翻译触发条件")
+        .setDesc("自动检测外文正文字数，或仅在微信消息中附带「翻译」时触发")
+        .addDropdown((d) =>
+          d
+            .addOption("auto-foreign", "自动检测外文文章（推荐）")
+            .addOption("keyword-only", "仅消息包含「翻译」关键词时触发")
+            .setValue(wx.translateTriggerMode)
+            .onChange(async (val) => {
+              wx.translateTriggerMode = val as WXLinkTranslateTriggerMode;
+              await this.plugin.saveSettings();
+            })
+        );
+
+      new Setting(wxBody)
+        .setName("回传图片版式")
+        .setDesc("默认「左右双栏对照 · 1160px 宽版」保留英文原文+中文逐段对照，也可选纯中文或上下双语")
+        .addDropdown((d) =>
+          d
+            .addOption("bilingual-split", "左右双栏对照 · 1160px 宽版（推荐）")
+            .addOption("bilingual-zh", "纯中文精读 · 760px 竖版")
+            .addOption("bilingual-stacked", "上下双语对照 · 760px 竖版")
+            .setValue(wx.translateImageLayout)
+            .onChange(async (val) => {
+              wx.translateImageLayout = val as WXLinkTranslateImageLayout;
+              await this.plugin.saveSettings();
+            })
+        );
+
+      new Setting(wxBody)
+        .setName("回传长图方式")
+        .setDesc("推荐整篇拼接为 1 张无缝长图，彻底避免微信多图接收乱序")
+        .addDropdown((d) =>
+          d
+            .addOption("single-long", "整篇单张无缝长图（推荐·超长自动发无损文件）")
+            .addOption("auto-long", "长图分段（仅超长时切分）")
+            .addOption("paged", "竖版多图分页（每页独立卡片）")
+            .setValue(wx.translateImagePagination ?? "single-long")
+            .onChange(async (val) => {
+              wx.translateImagePagination = val as WXLinkTranslateImagePagination;
+              await this.plugin.saveSettings();
+            })
+        );
+
+      new Setting(wxBody)
+        .setName("回传图片视觉主题")
+        .setDesc("生成分享图时使用的背景与排版配色")
+        .addDropdown((d) =>
+          d
+            .addOption("obsidian", "跟随 Obsidian 当前主题")
+            .addOption("paper", "纸墨杂志")
+            .addOption("warm", "暖米宣纸")
+            .addOption("dark", "极简暗夜")
+            .addOption("frame", "柔彩相框")
+            .setValue(wx.translateImageTheme)
+            .onChange(async (val) => {
+              wx.translateImageTheme = val as WXLinkTranslateImageTheme;
+              await this.plugin.saveSettings();
+            })
+        );
+
+      new Setting(wxBody)
+        .setName("单篇最多自动发送张数")
+        .setDesc("超长文章全部分页仍会保存至 Vault，此处限制自动回传到微信的最大图片数量")
+        .addSlider((s) =>
+          s
+            .setLimits(4, 24, 1)
+            .setValue(wx.translateMaxImages ?? 12)
+            .setDynamicTooltip()
+            .onChange(async (val) => {
+              wx.translateMaxImages = val;
+              await this.plugin.saveSettings();
+            })
+        );
+    }
 
     new Setting(wxBody)
       .setName("来消息时通知")

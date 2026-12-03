@@ -179,6 +179,12 @@ export const DEFAULT_WXLINK_SETTINGS: WXLinkSettings = {
   autoImport: true,
   notifyOnMessage: true,
   autoReply: true,
+  autoTranslateImages: true,
+  translateTriggerMode: "auto-foreign",
+  translateImageLayout: "bilingual-split",
+  translateImageTheme: "obsidian",
+  translateImagePagination: "single-long",
+  translateMaxImages: 12,
   agent: { ...DEFAULT_WXLINK_AGENT_SETTINGS },
 };
 
