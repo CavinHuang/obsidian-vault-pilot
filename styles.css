@@ -8878,6 +8878,20 @@ body.vp-glass-window {
   background: transparent !important;
   background-color: transparent !important;
 }
+body.vp-glass-window {
+  /* 原生材质跟随系统外观，可能与应用深浅色相反；主题底色保证文字不直接落到桌面上。 */
+  background: color-mix(in srgb, var(--vp-canvas) 88%, transparent) !important;
+  background-color: color-mix(in srgb, var(--vp-canvas) 88%, transparent) !important;
+}
+body.theme-light.vp-style-midnight-indigo.vp-glass-window,
+body.theme-light.vp-style-midnight-indigo.vp-glass-window .app-container {
+  /* Midnight 的浅色文字必须搭配深色底；在 app 层覆盖继承的浅色原生玻璃变量。 */
+  --vp-canvas: #090d1a;
+  --vp-glass-chrome-bg: rgba(18, 22, 34, calc(var(--vp-glass-alpha, 0.78) * 0.30));
+  --vp-glass-vault-bg: rgba(18, 22, 34, calc(var(--vp-glass-alpha, 0.78) * 0.34));
+  --vp-glass-sidebar-bg: rgba(18, 22, 34, calc(var(--vp-glass-alpha, 0.78) * 0.28));
+  --vp-glass-pane-bg: rgba(16, 20, 32, calc(var(--vp-glass-alpha, 0.78) * 0.54));
+}
 body.vp-glass-window::before {
   display: none !important;
 }

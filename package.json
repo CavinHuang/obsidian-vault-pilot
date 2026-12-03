@@ -1,6 +1,6 @@
 {
   "name": "obsidian-vault-pilot",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Personal Obsidian Workbench, Quick Capture, Smart AI Bridge, and Vault Governance Engine",
   "main": "main.js",
   "scripts": {
