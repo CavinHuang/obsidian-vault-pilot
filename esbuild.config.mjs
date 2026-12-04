@@ -43,6 +43,7 @@ const context = await esbuild.context({
     ...builtinModules,
   ],
   format: "cjs",
+  loader: { ".webp": "dataurl" },
   target: "es2022",
   banner: {
     js: `/*!\n${bundledNotices}\n*/\nconst { setTimeout, clearTimeout, setInterval, clearInterval } = require('node:timers'); const { performance } = require('node:perf_hooks');`,

@@ -1,4 +1,5 @@
 import { uiAction } from "./utils/uiAction";
+import { getBuiltInArtwork, migrateBuiltInArtworkPath } from "./assets/builtInArtwork";
 import { debounce, FileSystemAdapter, normalizePath, Notice, Platform, Plugin, setIcon, TFile, WorkspaceLeaf } from "obsidian";
 import { DEFAULT_RSS_SETTINGS, DEFAULT_SETTINGS, DEFAULT_WXLINK_AGENT_SETTINGS, DEFAULT_WXLINK_SETTINGS, THEME_RECIPES } from "./settings/defaults";
 import {
@@ -152,6 +153,7 @@ export default class VaultPilotPlugin extends Plugin {
   private wxlinkInitPromise: Promise<void> | null = null;
   private unloaded = false;
   private deferredStartupTimers: number[] = [];
+  private builtInArtworkUrls = new Map<string, string>();
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -990,6 +992,8 @@ export default class VaultPilotPlugin extends Plugin {
     document.body.style.removeProperty("--vp-wallpaper-brightness");
     document.body.style.removeProperty("--vp-wallpaper-saturate");
     document.body.style.removeProperty("--vp-wallpaper-pos");
+    for (const url of this.builtInArtworkUrls.values()) URL.revokeObjectURL(url);
+    this.builtInArtworkUrls.clear();
     this.clearCustomAccentVars();
   }
 
@@ -1071,6 +1075,18 @@ export default class VaultPilotPlugin extends Plugin {
   resolveImageResourceUrl(pathOrUrl: string): string | null {
     const raw = (pathOrUrl ?? "").trim();
     if (!raw) return null;
+    const builtIn = getBuiltInArtwork(raw);
+    if (builtIn) {
+      const cached = this.builtInArtworkUrls.get(raw);
+      if (cached) return cached;
+
+      // Keep large encoded images out of CSS custom properties.
+      const encoded = builtIn.url.slice(builtIn.url.indexOf(",") + 1);
+      const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
+      const resourceUrl = URL.createObjectURL(new Blob([bytes], { type: "image/webp" }));
+      this.builtInArtworkUrls.set(raw, resourceUrl);
+      return resourceUrl;
+    }
     if (/^https?:\/\//i.test(raw)) {
       return raw.replace(/[\r\n"']/g, "");
     }
@@ -1124,9 +1140,7 @@ export default class VaultPilotPlugin extends Plugin {
           ? "evening"
           : "night";
       const timeMatch = presets.find(
-        (p) =>
-          p.timeSlot === slot &&
-          this.app.vault.getAbstractFileByPath(p.path) instanceof TFile
+        (p) => p.timeSlot === slot && this.resolveImageResourceUrl(p.path)
       );
       if (timeMatch) {
         targetPath = timeMatch.path;
@@ -1136,16 +1150,26 @@ export default class VaultPilotPlugin extends Plugin {
     return targetPath;
   }
 
-  resolveActiveHeroImageUrl(): string | null {
+  resolveActiveHeroImageUrl(role: "hero" | "wallpaper" = "hero"): string | null {
     const presets = this.settings.heroPresets ?? [];
     const targetPath = this.resolveActiveHeroPath();
+
+    if (role === "wallpaper") {
+      const pairedPath = presets.find((preset) => preset.path === targetPath)?.wallpaperPath;
+      const pairedUrl = pairedPath && this.resolveImageResourceUrl(pairedPath);
+      if (pairedUrl) return pairedUrl;
+    }
 
     const directUrl = this.resolveImageResourceUrl(targetPath);
     if (directUrl) return directUrl;
 
     for (const preset of presets) {
       const url = this.resolveImageResourceUrl(preset.path);
-      if (url) return url;
+      if (!url) continue;
+      if (role === "wallpaper" && preset.wallpaperPath) {
+        return this.resolveImageResourceUrl(preset.wallpaperPath) ?? url;
+      }
+      return url;
     }
     return null;
   }
@@ -1154,16 +1178,7 @@ export default class VaultPilotPlugin extends Plugin {
     const rt = this.settings.readingTheme;
     if (rt.glassBackdrop === "aurora") return null;
 
-    const heroPath = this.resolveActiveHeroPath();
-    const matched = (this.settings.heroPresets ?? []).find(
-      (p) => p.path === heroPath && p.wallpaperPath
-    );
-    if (matched?.wallpaperPath) {
-      const pairedUrl = this.resolveImageResourceUrl(matched.wallpaperPath);
-      if (pairedUrl) return pairedUrl;
-    }
-
-    return this.resolveActiveHeroImageUrl();
+    return this.resolveActiveHeroImageUrl("wallpaper");
   }
 
   private clearCustomAccentVars(): void {
@@ -1579,7 +1594,8 @@ export default class VaultPilotPlugin extends Plugin {
     const savedPresets = Array.isArray(saved?.heroPresets) ? saved.heroPresets : [];
     const presetMap = new Map(DEFAULT_SETTINGS.heroPresets.map((p) => [p.path, p]));
     for (const p of savedPresets) {
-      if (p?.path && !obsoleteHeroPaths.has(p.path) && !presetMap.has(p.path)) {
+      if (p?.path && migrateBuiltInArtworkPath(p.path) === p.path &&
+          !obsoleteHeroPaths.has(p.path) && !presetMap.has(p.path)) {
         presetMap.set(p.path, p);
       }
     }
@@ -1717,6 +1733,11 @@ export default class VaultPilotPlugin extends Plugin {
       typeof saved?.bannerImagePath === "string" && saved.bannerImagePath.trim()
         ? saved.bannerImagePath
         : DEFAULT_SETTINGS.bannerImagePath;
+    const replacementBannerPath = migrateBuiltInArtworkPath(migratedBannerPath);
+    if (replacementBannerPath !== migratedBannerPath) {
+      migratedBannerPath = replacementBannerPath;
+      this.pendingV2MigrationSave = true;
+    }
     if (needsThemeRev4) {
       mergedReadingTheme.themeRev = 4;
       if (
@@ -2213,7 +2234,7 @@ export default class VaultPilotPlugin extends Plugin {
 
   async cycleHeroBanner(): Promise<void> {
     const available = this.settings.heroPresets.filter(
-      (p) => this.app.vault.getAbstractFileByPath(p.path) instanceof TFile
+      (p) => this.resolveImageResourceUrl(p.path)
     );
     if (available.length === 0) {
       new Notice("未找到可用的封面图片");

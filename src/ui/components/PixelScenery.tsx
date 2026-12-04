@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { getBuiltInArtwork } from "../../assets/builtInArtwork";
 import type VaultPilotPlugin from "../../main";
 import type { PulseRidge85Data } from "../../core/TelemetryService";
 import type {
@@ -511,7 +512,7 @@ export const PixelMountainFooter: React.FC<PixelMountainFooterProps> = ({
     .map((p) => ({
       path: p.path,
       label: p.label,
-      url: plugin.resolveImageResourceUrl(p.path),
+      url: getBuiltInArtwork(p.path)?.previewUrl ?? plugin.resolveImageResourceUrl(p.path),
     }))
     .filter((x): x is { path: string; label: string; url: string } => Boolean(x.url));
 
@@ -812,7 +813,7 @@ export const PixelMountainFooter: React.FC<PixelMountainFooterProps> = ({
                 className={`vp-segmented-btn ${activeHeroMode === "photo" ? "is-active" : ""}`}
                 onClick={() => void applyHeroMode("photo")}
               >
-                摄影画廊
+                配图画廊
               </button>
             </div>
           </div>

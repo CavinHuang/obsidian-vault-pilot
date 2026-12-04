@@ -85,7 +85,7 @@ Feed groups, read and starred states, calendar, and reading activity.
 
 Theme presets, accent colors, card styles, and cover options.
 
-主题预设、强调色、卡片样式与封面配置。
+主题预设、强调色、卡片样式与封面配置。封面与背景画廊内置六款配图，每款包含 3840 × 960 的宽幅 Hero 和 3840 × 2160 的全屏阅读背景。两张图随同一个预设离线加载。
 
 ![Appearance and cover settings / 主题外观与封面设置](docs/screenshots/settings.png)
 

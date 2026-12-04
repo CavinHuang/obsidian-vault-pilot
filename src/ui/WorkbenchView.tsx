@@ -88,10 +88,10 @@ const WorkbenchApp: React.FC<WorkbenchProps> = ({
     const seen = new Set<string>();
 
     for (const preset of settings.heroPresets) {
-      const f = plugin.app.vault.getAbstractFileByPath(preset.path);
-      if (f instanceof TFile) {
+      const resourceUrl = plugin.resolveImageResourceUrl(preset.path);
+      if (resourceUrl) {
         seen.add(preset.path);
-        result.push({ ...preset, resourceUrl: plugin.app.vault.getResourcePath(f) });
+        result.push({ ...preset, resourceUrl });
       }
     }
 
@@ -114,7 +114,7 @@ const WorkbenchApp: React.FC<WorkbenchProps> = ({
       }
     }
     return result;
-  }, [plugin.app.vault, settings.heroPresets, refreshSignal]);
+  }, [plugin, settings.heroPresets, refreshSignal]);
 
   const activeHero = useMemo(() => {
     if (availableHeroes.length === 0) return null;

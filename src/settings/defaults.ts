@@ -1,3 +1,4 @@
+import { BUILT_IN_HERO_PRESETS } from "../assets/builtInArtwork";
 import {
   AIProviderPreset,
   CornerStylePreset,
@@ -423,6 +424,7 @@ export const DEFAULT_SETTINGS: VaultPilotSettings = {
       position: "center 50%",
       timeSlot: "night",
     },
+    ...BUILT_IN_HERO_PRESETS,
   ],
   wallpaperPresets: DEFAULT_WALLPAPER_PRESETS,
   readingTheme: {

@@ -1,6 +1,7 @@
 import { uiAction } from "../utils/uiAction";
 import { App, normalizePath, Notice, Platform, PluginSettingTab, setIcon, Setting, TextComponent, TFile } from "obsidian";
 import type VaultPilotPlugin from "../main";
+import { getBuiltInArtwork } from "../assets/builtInArtwork";
 import { DetectedAgentInfo } from "../ai/AgentDetector";
 import {
   ACCENT_PRESET_PALETTE,
@@ -1072,17 +1073,17 @@ export class VaultPilotSettingTab extends PluginSettingTab {
 
     // 2C. 封面与背景配图（Hero 与全局壁纸共用）
     new Setting(readBody)
-      .setName("封面与背景配图（Hero 与全局壁纸共用）")
+      .setName("封面与背景配图")
       .setHeading()
       .setClass("vp-settings-heading vp-wxlink-settings-subhead");
 
     new Setting(readBody)
       .setName("工作台头图模式（Hero Mode）")
-      .setDesc("选择工作台顶部视觉形态：Crisp 像素海岸灯塔插画，或上方摄影风景画廊")
+      .setDesc("选择像素灯塔插画，或从下方画廊挑选配图。内置款包含宽幅 Hero 和全屏阅读背景。")
       .addDropdown((d) =>
         d
           .addOption("pixel", "像素灯塔（Crisp Pixel）")
-          .addOption("photo", "摄影画廊（Photo Gallery · 可选配图）")
+          .addOption("photo", "配图画廊")
           .setValue(s.readingTheme.heroMode ?? "pixel")
           .onChange(uiAction(async (val) => {
             await this.plugin.setHeroMode(val as HeroMode);
@@ -1151,7 +1152,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
     const seenHeroPaths = new Set<string>();
     const heroCandidates: { label: string; path: string; url: string }[] = [];
     for (const preset of s.heroPresets) {
-      const url = this.plugin.resolveImageResourceUrl(preset.path);
+      const url = getBuiltInArtwork(preset.path)?.previewUrl ?? this.plugin.resolveImageResourceUrl(preset.path);
       if (url && !seenHeroPaths.has(preset.path)) {
         seenHeroPaths.add(preset.path);
         heroCandidates.push({ label: preset.label, path: preset.path, url });
@@ -1220,7 +1221,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       .addText((t) =>
         t
           .setPlaceholder(DEFAULT_SETTINGS.bannerImagePath)
-          .setValue(s.bannerImagePath)
+          .setValue(getBuiltInArtwork(s.bannerImagePath) ? "" : s.bannerImagePath)
           .onChange(uiAction(async (val) => {
             s.bannerImagePath = val.trim();
             await this.plugin.saveSettings();
@@ -1374,7 +1375,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       const bgImageEnabled = curBackdrop !== "aurora";
       new Setting(readBody)
         .setName("启用背景图片")
-        .setDesc("开启后将上方封面配图同步铺设为 Obsidian 全局背景；关闭后仅保留柔和极光渐变，不影响 Hero 封面")
+        .setDesc("开启后使用所选封面搭配的全局背景。关闭时使用柔和极光渐变，Hero 封面仍可单独显示。")
         .addToggle((t) =>
           t.setValue(bgImageEnabled).onChange(uiAction(async (val) => {
             s.readingTheme.glassBackdrop = val ? "hero" : "aurora";
