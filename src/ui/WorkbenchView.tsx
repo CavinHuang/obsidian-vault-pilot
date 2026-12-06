@@ -1,14 +1,15 @@
 import { ItemView, TFile, WorkspaceLeaf } from "obsidian";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot, Root } from "react-dom/client";
 import type VaultPilotPlugin from "../main";
 import { HeroBannerPreset, WorkbenchWidthPreset } from "../settings/types";
 import { FocusTimerState } from "../core/FocusTimer";
 import { PipelineSummary } from "../core/PipelineService";
-import { PulseRidge85Data } from "../core/TelemetryService";
+import { PulseRidge85Data, PulseScope } from "../core/TelemetryService";
+import { uiAction } from "../utils/uiAction";
 import { PipelineBoard } from "./components/PipelineBoard";
 import { GovernancePanel, GovernanceTabId } from "./components/GovernancePanel";
-import { PulsePanel } from "./components/PulsePanel";
+import { PULSE_SUB_TABS, PulsePanel, PulseSubTab } from "./components/PulsePanel";
 import { TempoPanel } from "./components/TempoPanel";
 import { PixelLighthouseHero, PixelMountainFooter } from "./components/PixelScenery";
 import { Icon } from "./components/Icon";
@@ -63,6 +64,30 @@ const WorkbenchApp: React.FC<WorkbenchProps> = ({
   const [todayPomodorosDone, setTodayPomodorosDone] = useState(0);
   const [loading, setLoading] = useState(false);
   const [localRefresh, setLocalRefresh] = useState(0);
+  const [pulseSubTab, setPulseSubTab] = useState<PulseSubTab>("board");
+  const [pulseScope, setPulseScope] = useState<PulseScope>("all");
+  const [moduleMenuOpen, setModuleMenuOpen] = useState(false);
+  const moduleMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!moduleMenuOpen) return;
+    const handlePointerDown = (ev: MouseEvent) => {
+      if (moduleMenuRef.current && !moduleMenuRef.current.contains(ev.target as Node)) {
+        setModuleMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        setModuleMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [moduleMenuOpen]);
 
   useEffect(() => {
     return plugin.focusTimer.subscribe((st) => setTimerState(st));
@@ -189,13 +214,24 @@ const WorkbenchApp: React.FC<WorkbenchProps> = ({
     : Math.min(1, todayPomodorosDone / 8);
 
   const combinedRefresh = refreshSignal + localRefresh;
+  const effectiveHeroMode =
+    subView === "pulse" ? (settings.readingTheme.heroMode ?? "pixel") : "minimal";
+  const isBreakMode = timerState.running && timerState.mode === "break";
+
+  const moduleEntries: [WorkbenchSubView, string, string][] = [
+    ["pulse", "activity", "知识脉冲"],
+    ["focus", "check-square", "Tempo 任务"],
+    ["pipeline", "pen-tool", "公众号产线"],
+    ["governance", "shield-check", "库治理中心"],
+  ];
+  const activeModule = moduleEntries.find(([id]) => id === subView) ?? moduleEntries[0];
 
   return (
     <div className={`vp-root vp-plan-a vp-width-${workbenchWidth}`}>
-      {/* Pure Hero Artwork with Dual Compact Bottom Glass Pills */}
+      {/* Seamless Edge-to-Edge Hero Artwork or Minimal Dock with Single-Row Navigation */}
       <PixelLighthouseHero
         plugin={plugin}
-        heroMode={settings.readingTheme.heroMode}
+        heroMode={effectiveHeroMode}
         bannerUrl={activeHero?.resourceUrl}
         bannerPosition={`center ${settings.readingTheme.heroFocalY ?? 38}%`}
         compact={heroCompact}
@@ -204,41 +240,179 @@ const WorkbenchApp: React.FC<WorkbenchProps> = ({
         heroFocalY={settings.readingTheme.heroFocalY}
         heroOverlayOpacity={settings.readingTheme.heroOverlayOpacity}
       >
-        <div className="vp-hero-floatnav vp-workbench-topbar">
-          <nav className="vp-floatnav-tabs" aria-label="工作台视图切换">
-            {(
-              [
-                ["pulse", "activity", "知识脉冲"],
-                ["focus", "check-square", "Tempo 任务"],
-                ["pipeline", "pen-tool", "公众号产线"],
-                ["governance", "shield-check", "库治理中心"],
-              ] as [WorkbenchSubView, string, string][]
-            ).map(([id, iconName, label]) => (
+        <div className="vp-hero-floatnav vp-workbench-topbar vp-workbench-dock">
+          <div className="vp-dock-left">
+            <div className="vp-module-switcher-wrap" ref={moduleMenuRef}>
               <button
-                key={id}
                 type="button"
-                className={`vp-floatnav-btn ${subView === id ? "is-active" : ""}`}
-                onClick={() => onSubViewChange(id)}
+                className={`vp-module-switcher-btn ${moduleMenuOpen ? "is-open" : ""}`}
+                onClick={() => setModuleMenuOpen((v) => !v)}
+                aria-expanded={moduleMenuOpen}
+                aria-haspopup="menu"
+                title={`当前模块：${activeModule[2]}（点击切换工作台视图或独立面板）`}
               >
-                <Icon name={iconName} size={13} />
-                <span>{label}</span>
-                {id === "governance" && secretCount > 0 && (
-                  <span className="vp-nav-alert-dot" />
-                )}
+                <Icon name="layout-grid" size={13} />
+                {subView !== "pulse" && <span>{activeModule[2]}</span>}
+                {secretCount > 0 && <span className="vp-nav-alert-dot" />}
+                <Icon name="chevron-down" size={12} />
               </button>
-            ))}
-          </nav>
 
-          <div className="vp-floatnav-actions">
-            <button
-              type="button"
-              className="vp-btn vp-btn-xs"
-              onClick={() => void plugin.openRssView()}
-              title="打开独立 RSS 阅读器（Glance 风格多栏阅读）"
-            >
-              <Icon name="rss" size={12} />
-              <span>RSS 阅读</span>
-            </button>
+              {moduleMenuOpen && (
+                <div className="vp-module-menu" role="menu" aria-label="切换工作台模块">
+                  {moduleEntries.map(([id, iconName, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      role="menuitem"
+                      className={`vp-module-item ${subView === id ? "is-active" : ""}`}
+                      onClick={() => {
+                        onSubViewChange(id);
+                        setModuleMenuOpen(false);
+                      }}
+                    >
+                      <Icon name={iconName} size={13} />
+                      <span>{label}</span>
+                      {id === "governance" && secretCount > 0 && (
+                        <span className="vp-nav-alert-dot" />
+                      )}
+                    </button>
+                  ))}
+                  <div className="vp-module-menu-sep" aria-hidden="true" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="vp-module-item"
+                    onClick={() => {
+                      setModuleMenuOpen(false);
+                      void plugin.openRssView();
+                    }}
+                  >
+                    <Icon name="rss" size={13} />
+                    <span>RSS 阅读器</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="vp-module-item"
+                    onClick={() => {
+                      setModuleMenuOpen(false);
+                      void plugin.openMemoStreamView();
+                    }}
+                  >
+                    <Icon name="feather" size={13} />
+                    <span>极速速记流</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="vp-module-item"
+                    onClick={() => {
+                      setModuleMenuOpen(false);
+                      void plugin.openAICopilot({ attachActiveNote: true });
+                    }}
+                  >
+                    <Icon name="sparkles" size={13} />
+                    <span>AI 副驾驶</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="vp-module-item"
+                    onClick={() => {
+                      setModuleMenuOpen(false);
+                      void plugin.openWXLinkView();
+                    }}
+                  >
+                    <Icon name="message-circle" size={13} />
+                    <span>微信通道</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="vp-module-item"
+                    onClick={() => {
+                      setModuleMenuOpen(false);
+                      plugin.openArticleExtractorModal();
+                    }}
+                  >
+                    <Icon name="file-down" size={13} />
+                    <span>文章提取</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {subView === "pulse" ? (
+              <div className="vp-segmented vp-dock-subtabs" role="tablist" aria-label="脉搏子视图">
+                {PULSE_SUB_TABS.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className={`vp-segmented-btn ${pulseSubTab === t.id ? "is-active" : ""}`}
+                    onClick={() => setPulseSubTab(t.id)}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="vp-dock-module-crumb">
+                <button
+                  type="button"
+                  className="vp-btn vp-btn-xs vp-dock-pill"
+                  onClick={() => onSubViewChange("pulse")}
+                  title="返回知识脉冲主看板"
+                >
+                  <Icon name="activity" size={12} />
+                  <span>知识脉冲</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="vp-dock-right">
+            {subView === "pulse" && (
+              <>
+                <div className="vp-segmented vp-dock-scope" role="tablist" aria-label="统计口径">
+                  <button
+                    type="button"
+                    className={`vp-segmented-btn ${pulseScope === "reliable" ? "is-active" : ""}`}
+                    onClick={() => setPulseScope("reliable")}
+                    title="范围：仅统计插件实时监测到的可靠交互与写入记录"
+                  >
+                    可靠
+                  </button>
+                  <button
+                    type="button"
+                    className={`vp-segmented-btn ${pulseScope === "all" ? "is-active" : ""}`}
+                    onClick={() => setPulseScope("all")}
+                    title="范围：包含基于文件历史修改时间补全的全量历史活动"
+                  >
+                    全部
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  className="vp-btn vp-btn-xs vp-dock-pill"
+                  onClick={uiAction(
+                    () =>
+                      plugin.openAICopilot({
+                        prompt:
+                          "请基于我近期与今日的写作字数、专注番茄和完成任务，生成一份结构化的复盘洞察与明日改进建议。",
+                        autoSend: true,
+                        attachMit: true,
+                      }),
+                    "操作失败，请重试并确认更改已保存"
+                  )}
+                  title="唤醒 AI 副驾驶生成结构化复盘"
+                >
+                  <Icon name="sparkles" size={12} />
+                  <span>AI 复盘</span>
+                </button>
+              </>
+            )}
+
             <button
               type="button"
               className="vp-btn vp-btn-xs vp-btn-primary"
@@ -266,6 +440,11 @@ const WorkbenchApp: React.FC<WorkbenchProps> = ({
           plugin={plugin}
           refreshSignal={combinedRefresh}
           onOpenFile={(p) => void openFile(p)}
+          subTab={pulseSubTab}
+          onSubTabChange={setPulseSubTab}
+          scope={pulseScope}
+          onScopeChange={setPulseScope}
+          hideTopbar
         />
       )}
 
@@ -305,6 +484,7 @@ const WorkbenchApp: React.FC<WorkbenchProps> = ({
           plugin={plugin}
           ridge={ridge85}
           focusProgress={focusProgress}
+          isBreak={isBreakMode}
           onStyleChanged={loadData}
         />
       )}

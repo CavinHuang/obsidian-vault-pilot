@@ -4,7 +4,8 @@ import type VaultPilotPlugin from "../main";
 import type { WXLinkSettings } from "../settings/types";
 import { DEFAULT_WXLINK_SETTINGS } from "../settings/defaults";
 import { IlinkClient, type PollResult, isVideoExt, sleep } from "./core/ilink";
-import type { InboundMessage, OutboundAttachment } from "./core/types";
+import type { ArticleAsset, InboundMessage, OutboundAttachment } from "./core/types";
+import { extractLinks } from "./core/article";
 import { UndiciTransport } from "./core/transport-undici";
 import { NodeTransport } from "./core/transport-node";
 import { ObsidianTransport } from "./core/transport-obsidian";
@@ -13,6 +14,7 @@ import {
   appendOutbound,
   dayStamp,
   ensureFolder,
+  importArticleUrl,
   importMessage,
   quoteBlock,
   sanitizeFileName,
@@ -78,6 +80,24 @@ export interface WXLinkOutboxItem {
   isFailedSidecar: boolean;
   failedReason?: string;
   alreadySent?: boolean;
+}
+
+export interface ArticleExtractFailure {
+  url: string;
+  reason: string;
+}
+
+export interface ArticleExtractBatchResult {
+  urls: string[];
+  saved: ArticleAsset[];
+  failures: ArticleExtractFailure[];
+}
+
+export interface ArticleExtractOptions {
+  articleFolder?: string;
+  groupArticlesByAccount?: boolean;
+  maxUrls?: number;
+  onProgress?: (info: { index: number; total: number; url: string }) => void;
 }
 
 export class WXLinkService {
@@ -941,6 +961,61 @@ export class WXLinkService {
       items.push({ path, name, ext, isFailedSidecar, failedReason, alreadySent });
     }
     return items.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /**
+   * Extract articles directly from raw URL(s) or share text without requiring WeChat login.
+   * Supports WeChat Official Account pages, X/Twitter posts & long articles, and generic web pages.
+   */
+  async extractArticlesFromInput(
+    rawInput: string,
+    opts: ArticleExtractOptions = {}
+  ): Promise<ArticleExtractBatchResult> {
+    const maxUrls = Math.max(1, Math.min(20, opts.maxUrls ?? 10));
+    const seen = new Set<string>();
+    const urls: string[] = [];
+    for (const u of extractLinks(rawInput)) {
+      if (!seen.has(u)) {
+        seen.add(u);
+        urls.push(u);
+        if (urls.length >= maxUrls) break;
+      }
+    }
+
+    const articleFolder = normalizePath(
+      (opts.articleFolder ?? this.settings.articleFolder).trim() || "WXLink/articles"
+    );
+    const groupArticlesByAccount =
+      opts.groupArticlesByAccount ?? this.settings.groupArticlesByAccount;
+
+    const saved: ArticleAsset[] = [];
+    const failures: ArticleExtractFailure[] = [];
+
+    for (let i = 0; i < urls.length; i++) {
+      const url = urls[i];
+      opts.onProgress?.({ index: i + 1, total: urls.length, url });
+      try {
+        const asset = await importArticleUrl(this.app, this.articleTransport, url, {
+          articleFolder,
+          groupArticlesByAccount,
+          sender: "vaultpilot",
+          timeMs: Date.now(),
+          xTransport: this.obsidianTransport,
+        });
+        saved.push(asset);
+      } catch (err) {
+        failures.push({
+          url,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    if (saved.length > 0) {
+      this.notifyChange();
+    }
+
+    return { urls, saved, failures };
   }
 
   listRecentNotes(folder: string, limit = 30, includeSubfolders = true): TFile[] {

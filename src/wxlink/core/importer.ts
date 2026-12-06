@@ -13,6 +13,16 @@ import { t } from '../i18n';
 const ARTICLE_LINK_BUDGET_MS = 45_000;
 const ARTICLE_PHASE_BUDGET_MS = 90_000;
 
+export interface ImportArticleUrlOptions {
+  articleFolder: string;
+  groupArticlesByAccount: boolean;
+  sender?: string;
+  timeMs?: number;
+  parseHtml?: HtmlParser;
+  xTransport?: HttpTransport;
+  deadline?: number;
+}
+
 export interface ImportSettings {
   inboxFolder: string; // inbox (daily notes)
   dailyNotes?: boolean; // defaults on for existing callers
@@ -171,6 +181,94 @@ async function ensureFolder(app: App, folder: string): Promise<void> {
 }
 export { ensureFolder };
 
+/**
+ * Fetch a single article URL (WeChat Official Account, X/Twitter, or generic web page),
+ * localize inline images into <articleFolder>[/<account>]/assets/, and create/overwrite the Markdown note.
+ */
+export async function importArticleUrl(
+  app: App,
+  transport: HttpTransport,
+  url: string,
+  opts: ImportArticleUrlOptions,
+): Promise<ArticleAsset> {
+  const timeMs = opts.timeMs ?? Date.now();
+  const deadline = opts.deadline ?? (Date.now() + ARTICLE_LINK_BUDGET_MS);
+  const baseFolder = opts.articleFolder.replace(/^\/+|\/+$/g, '') || 'WXLink/articles';
+  const info = await fetchArticle(transport, url, opts.parseHtml, deadline, opts.xTransport);
+  const title = info.title;
+  // optional per-account grouping: <articleFolder>/<account>/; article images always stay
+  // inside the article tree in an assets subdir (chat attachments use attachmentFolder)
+  const accountDir =
+    opts.groupArticlesByAccount && info.account ? `/${sanitizeFileName(info.account)}` : '';
+  const xPost = parseXUrl(url);
+  const xSuffix = xPost ? ` (X ${xPost.kind} ${xPost.id})` : '';
+  const noteDir = `${baseFolder}${accountDir}`;
+  const notePath = `${noteDir}/${dayStamp(timeMs)} ${sanitizeFileName(title)}${xSuffix}.md`;
+  const mediaFolder = `${noteDir}/assets`;
+
+  if (await app.vault.adapter.exists(notePath)) {
+    // re-sent link: overwrite with the freshly fetched content instead of
+    // silently skipping. Delete the old note's downloaded images first so
+    // re-imports don't accumulate orphans (remote ![image](url) links are
+    // URLs, not vault files, and stay untouched)
+    try {
+      const old = await app.vault.adapter.read(notePath);
+      for (const m of old.matchAll(/!\[\[([^\]|#]+)\]\]/g)) {
+        if (m[1].startsWith(`${mediaFolder}/`)) {
+          try {
+            await app.vault.adapter.remove(m[1]);
+          } catch {
+            /* orphan cleanup is best-effort */
+          }
+        }
+      }
+      await app.vault.adapter.remove(notePath);
+    } catch {
+      /* overwrite is best-effort; a leftover note is cosmetic */
+    }
+  }
+  await ensureFolder(app, mediaFolder);
+
+  // store downloaded images next to the other media, then resolve placeholders
+  const base = `${dayStamp(timeMs)}_${timeOfDay(timeMs).replace(':', '')}`;
+  let body = info.markdown;
+  let savedAssets = 0;
+  for (let i = 0; i < info.images.length; i++) {
+    const img = info.images[i];
+    const ph = `![[img:${i}]]`;
+    if (img.data) {
+      const path = await uniquePath(app, `${mediaFolder}/${base}_article${i}.${img.ext}`);
+      try {
+        const ab = img.data.buffer.slice(
+          img.data.byteOffset,
+          img.data.byteOffset + img.data.byteLength,
+        ) as ArrayBuffer;
+        await app.vault.adapter.writeBinary(path, ab);
+        savedAssets++;
+        body = body.split(ph).join(`![[${path}]]`);
+        continue;
+      } catch {
+        /* fall through to a remote link */
+      }
+    }
+    body = body.split(ph).join(`![image](${img.url})`);
+  }
+  const note = [
+    '---',
+    `title: ${JSON.stringify(title)}`,
+    `source: ${JSON.stringify(url)}`,
+    `received_at: ${receivedAt(timeMs)}`,
+    `sender: ${JSON.stringify(opts.sender ?? 'vaultpilot')}`,
+    `description: ${JSON.stringify(info.description.replace(/\s+/g, ' ').trim())}`,
+    '---',
+    '',
+    body,
+    '',
+  ].join('\n');
+  await app.vault.create(notePath, note);
+  return { title, note: notePath, url, assetsDir: mediaFolder, assetCount: savedAssets };
+}
+
 export async function importMessage(
   app: App,
   transport: HttpTransport,
@@ -224,77 +322,17 @@ export async function importMessage(
     for (const url of links.slice(0, 5)) {
       try {
         const deadline = Math.min(Date.now() + ARTICLE_LINK_BUDGET_MS, phaseDeadline);
-        const info = await fetchArticle(transport, url, settings.parseHtml, deadline, settings.xTransport);
-        const title = info.title;
-        // optional per-account grouping: <articleFolder>/<account>/; article images always stay
-        // inside the article tree in an assets subdir (chat attachments use attachmentFolder)
-        const accountDir =
-          settings.groupArticlesByAccount && info.account ? `/${sanitizeFileName(info.account)}` : '';
-        const xPost = parseXUrl(url);
-        const xSuffix = xPost ? ` (X ${xPost.kind} ${xPost.id})` : '';
-        const notePath = `${settings.articleFolder}${accountDir}/${dayStamp(msg.timeMs)} ${sanitizeFileName(title)}${xSuffix}.md`;
-        const mediaFolder = `${settings.articleFolder}${accountDir}/assets`;
-        if (await app.vault.adapter.exists(notePath)) {
-          // re-sent link: overwrite with the freshly fetched content instead of
-          // silently skipping. Delete the old note's downloaded images first so
-          // re-imports don't accumulate orphans (remote ![image](url) links are
-          // URLs, not vault files, and stay untouched)
-          try {
-            const old = await app.vault.adapter.read(notePath);
-            for (const m of old.matchAll(/!\[\[([^\]|#]+)\]\]/g)) {
-              if (m[1].startsWith(`${mediaFolder}/`)) {
-                try {
-                  await app.vault.adapter.remove(m[1]);
-                } catch {
-                  /* orphan cleanup is best-effort */
-                }
-              }
-            }
-            await app.vault.adapter.remove(notePath);
-          } catch {
-            /* overwrite is best-effort; a leftover note is cosmetic */
-          }
-        }
-        await ensureFolder(app, mediaFolder);
-        // store downloaded images next to the other media, then resolve placeholders
-        const base = `${dayStamp(msg.timeMs)}_${timeOfDay(msg.timeMs).replace(':', '')}`;
-        let body = info.markdown;
-        let savedAssets = 0;
-        for (let i = 0; i < info.images.length; i++) {
-          const img = info.images[i];
-          const ph = `![[img:${i}]]`;
-          if (img.data) {
-            const path = await uniquePath(app, `${mediaFolder}/${base}_article${i}.${img.ext}`);
-            try {
-              const ab = img.data.buffer.slice(
-                img.data.byteOffset,
-                img.data.byteOffset + img.data.byteLength,
-              ) as ArrayBuffer;
-              await app.vault.adapter.writeBinary(path, ab);
-              savedAssets++;
-              body = body.split(ph).join(`![[${path}]]`);
-              continue;
-            } catch {
-              /* fall through to a remote link */
-            }
-          }
-          body = body.split(ph).join(`![image](${img.url})`);
-        }
-        const note = [
-          '---',
-          `title: ${JSON.stringify(title)}`,
-          `source: ${JSON.stringify(url)}`,
-          `received_at: ${receivedAt(msg.timeMs)}`,
-          `sender: ${JSON.stringify(msg.from)}`,
-          `description: ${JSON.stringify(info.description.replace(/\s+/g, ' ').trim())}`,
-          '---',
-          '',
-          body,
-          '',
-        ].join('\n');
-        await app.vault.create(notePath, note);
-        result.articleAssets.push({ title, note: notePath, url, assetsDir: mediaFolder, assetCount: savedAssets });
-        display = display.split(url).join(`[[${notePath.replace(/\.md$/, '')}|《${title}》]]`);
+        const asset = await importArticleUrl(app, transport, url, {
+          articleFolder: settings.articleFolder,
+          groupArticlesByAccount: settings.groupArticlesByAccount,
+          sender: msg.from,
+          timeMs: msg.timeMs,
+          parseHtml: settings.parseHtml,
+          xTransport: settings.xTransport,
+          deadline,
+        });
+        result.articleAssets.push(asset);
+        display = display.split(url).join(`[[${asset.note.replace(/\.md$/, '')}|《${asset.title}》]]`);
       } catch (e) {
         // a failed article note must not break the inbox entry, but the user
         // should learn why (e.g. http 503, no title on the page)

@@ -331,6 +331,18 @@ export class QuickCaptureModal extends Modal {
           }
         }
       });
+
+      const extractFullBtn = row.createEl("button", {
+        type: "button",
+        text: "完整提取",
+        cls: "vp-btn",
+        attr: { title: "下载本地图片并生成完整 Markdown 文章笔记（支持公众号 / X / 网页）" },
+      });
+      extractFullBtn.addEventListener("click", () => {
+        const currentUrl = this.urlVal.trim();
+        this.close();
+        this.plugin.openArticleExtractorModal(currentUrl);
+      });
     }
   }
 

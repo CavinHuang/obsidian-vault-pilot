@@ -376,6 +376,15 @@ const WXLinkApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: number }> =
                 </button>
               </>
             )}
+            <button
+              type="button"
+              className="vp-btn vp-btn-primary"
+              onClick={() => plugin.openArticleExtractorModal()}
+              title="无需绑定微信，直接提取公众号 / X / 网页文章"
+            >
+              <Icon name="file-down" size={14} />
+              <span>提取文章</span>
+            </button>
             <button type="button" className="vp-btn" onClick={() => void svc.openTodayInbox()}>
               <Icon name="inbox" size={14} />
               <span>今日收件箱</span>
@@ -704,11 +713,21 @@ const WXLinkApp: React.FC<{ plugin: VaultPilotPlugin; refreshSignal: number }> =
             <div className="vp-wxlink-tab-body">
               <div className="vp-wxlink-subhead">
                 <span>公众号 / 网页抓取文章：{s.articleFolder}/</span>
-                <span className="vp-meta">{recentArticles.length} 篇</span>
+                <div className="vp-wxlink-subhead-actions">
+                  <button
+                    type="button"
+                    className="vp-btn vp-btn-xs vp-btn-primary"
+                    onClick={() => plugin.openArticleExtractorModal()}
+                  >
+                    <Icon name="file-down" size={12} />
+                    <span>提取文章链接</span>
+                  </button>
+                  <span className="vp-meta">{recentArticles.length} 篇</span>
+                </div>
               </div>
               {recentArticles.length === 0 ? (
                 <div className="vp-wxlink-empty-inline">
-                  暂无抓取文章。从微信向机器人发送公众号文章或网页链接即可自动转存为图文 Markdown。
+                  暂无抓取文章。点击上方“提取文章链接”直接抓取公众号 / X / 网页，或从微信向机器人发送文章链接自动转存为图文 Markdown。
                 </div>
               ) : (
                 <div className="vp-wxlink-file-list">

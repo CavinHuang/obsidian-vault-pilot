@@ -40,7 +40,7 @@ function useIsDarkTheme(): boolean {
 
 export interface PixelLighthouseHeroProps {
   plugin: VaultPilotPlugin;
-  heroMode?: "pixel" | "photo";
+  heroMode?: HeroMode;
   bannerUrl?: string | null;
   bannerPosition?: string;
   compact?: boolean;
@@ -76,6 +76,14 @@ export const PixelLighthouseHero: React.FC<PixelLighthouseHeroProps> = ({
   const overlayAlpha =
     typeof heroOverlayOpacity === "number" ? heroOverlayOpacity : rt.heroOverlayOpacity ?? 0.1;
   const showPhoto = mode === "photo" && Boolean(bannerUrl);
+
+  if (mode === "minimal") {
+    return (
+      <section className="vp-hero-beacon is-minimal">
+        {children && <div className="vp-hero-minimal-dock">{children}</div>}
+      </section>
+    );
+  }
 
   // Palette adapts seamlessly between crisp daylight azure and midnight indigo
   const p = isDark
@@ -476,6 +484,7 @@ export interface PixelMountainFooterProps {
   plugin: VaultPilotPlugin;
   ridge: PulseRidge85Data;
   focusProgress: number;
+  isBreak?: boolean;
   onStyleChanged?: () => void;
 }
 
@@ -490,6 +499,7 @@ export const PixelMountainFooter: React.FC<PixelMountainFooterProps> = ({
   plugin,
   ridge,
   focusProgress,
+  isBreak = false,
   onStyleChanged,
 }) => {
   const isDark = useIsDarkTheme();
@@ -571,7 +581,12 @@ export const PixelMountainFooter: React.FC<PixelMountainFooterProps> = ({
   const applyHeroImage = async (path: string) => {
     plugin.settings.heroAutoByTime = false;
     plugin.settings.bannerImagePath = path;
-    if (activeGlass !== "wallpaper-glass" || activeBackdrop === "aurora") {
+    if (activeGlass === "wallpaper-glass") {
+      plugin.settings.readingTheme.glassBackdrop = "hero";
+      if (plugin.settings.readingTheme.heroMode === "photo") {
+        plugin.settings.readingTheme.heroMode = "minimal";
+      }
+    } else {
       plugin.settings.readingTheme.heroMode = "photo";
     }
     await plugin.saveSettings();
@@ -639,9 +654,10 @@ export const PixelMountainFooter: React.FC<PixelMountainFooterProps> = ({
   // Build 85-column smoothed ridge profile (5-point triangular kernel + soft edge taper)
   const days = ridge?.days ?? [];
   const totalCols = 85;
-  const svgW = 1440;
-  const seaY = 70;
-  const maxPeakHeight = 24;
+  const svgW = 960;
+  const svgH = 124;
+  const seaY = 82;
+  const maxPeakHeight = 30;
   const kernel = [0.12, 0.22, 0.32, 0.22, 0.12];
 
   const rawNorm = Array.from({ length: totalCols }, (_, i) => {
@@ -657,12 +673,17 @@ export const PixelMountainFooter: React.FC<PixelMountainFooterProps> = ({
     }
     const edgeTaper =
       i === 0 || i === totalCols - 1
-        ? 0.45
+        ? 0.48
         : i === 1 || i === totalCols - 2
-        ? 0.72
+        ? 0.74
         : 1;
-    const gentleBase = 5 + Math.sin(i * 0.19) * 1.6 + Math.cos(i * 0.08) * 1.1;
-    return Math.max(3, Math.round((gentleBase + smoothed * maxPeakHeight) * edgeTaper));
+    const boosted = Math.pow(smoothed, 0.72);
+    const alpineContour =
+      10 +
+      Math.max(0, Math.sin(i * 0.13 + 0.4)) * 7 +
+      Math.max(0, Math.cos(i * 0.24 - 0.6)) * 4.5 +
+      Math.sin(i * 0.055) * 3;
+    return Math.max(7, Math.min(44, Math.round((alpineContour + boosted * maxPeakHeight) * edgeTaper)));
   });
 
   const colRect = (i: number) => {
@@ -671,10 +692,23 @@ export const PixelMountainFooter: React.FC<PixelMountainFooterProps> = ({
     return { x, w: Math.max(1, nextX - x) };
   };
 
-  // Locate true highest smoothed peak inside [5 .. totalCols - 6] for castle placement
-  let peakIdx = 42;
+  // Broad distant alpine range behind the 85-day ridge for layered parallax depth
+  const farCols = 48;
+  const farRange = Array.from({ length: farCols }, (_, i) => {
+    const x = Math.floor((i * svgW) / farCols);
+    const nextX = Math.floor(((i + 1) * svgW) / farCols);
+    const h = Math.round(
+      14 +
+        Math.max(0, Math.sin(i * 0.21 + 1.2)) * 12 +
+        Math.max(0, Math.cos(i * 0.37)) * 7
+    );
+    return { x, w: Math.max(1, nextX - x), y: seaY - h, h };
+  });
+
+  // Locate true highest smoothed peak inside [8 .. totalCols - 9] for castle placement
+  let peakIdx = 38;
   let peakH = -1;
-  for (let i = 5; i <= totalCols - 6; i++) {
+  for (let i = 8; i <= totalCols - 9; i++) {
     if (colHeights[i] > peakH) {
       peakH = colHeights[i];
       peakIdx = i;
@@ -683,56 +717,73 @@ export const PixelMountainFooter: React.FC<PixelMountainFooterProps> = ({
   const peakGeom = colRect(peakIdx);
   const peakTopY = seaY - colHeights[peakIdx];
   const castleX = peakGeom.x + Math.floor(peakGeom.w / 2) - 8;
-  const castleY = Math.max(22, peakTopY - 14);
+  const castleY = Math.max(14, peakTopY - 15);
 
-  // Decorative coastal pixel pine clusters along foothills (kept clear of castle)
-  const pineClusters = [110, 290, 495, 720, 940, 1145, 1310].filter(
-    (px) => Math.abs(px - (castleX + 8)) > 56
-  );
+  // Decorative coastal foliage clusters along foothills (kept clear of castle & harbor pier)
+  const foliageClusters = [
+    { x: 64, warm: true },
+    { x: 162, warm: false },
+    { x: 268, warm: true },
+    { x: 374, warm: false },
+    { x: 486, warm: false },
+    { x: 594, warm: true },
+    { x: 696, warm: false },
+  ].filter((item) => Math.abs(item.x - (castleX + 8)) > 46);
 
-  // Sailboat position along the sea (0.08 .. 0.92)
+  // Sailboat & resting duck position along the center safe span [24% .. 76%]
   const clampedProgress = Math.min(
     0.92,
     Math.max(0.08, Number.isFinite(focusProgress) ? focusProgress : 0.08)
   );
-  const boatX = Math.round(clampedProgress * (svgW - 48)) + 16;
-  const boatY = 75;
+  const normSpan = (clampedProgress - 0.08) / 0.84;
+  const boatX = Math.round(svgW * 0.24 + normSpan * (svgW * 0.52));
+  const boatY = seaY - 5;
 
   const pal = isDark
     ? {
-        skyTop: "transparent",
-        skyLow: "rgba(38, 52, 99, 0.24)",
-        ridgeBack: "#2c3a6e",
-        ridgeMid: "#3c4f8f",
+        mistDot: "rgba(148, 173, 240, 0.16)",
+        ridgeBack: "rgba(44, 58, 110, 0.62)",
+        ridgeMid: "#364882",
+        ridgeShade: "#29386a",
         ridgeTop: "#7c8cff",
-        pineDark: "#1d4540",
-        pineLight: "#2e695f",
-        castleWall: "#dce3f8",
-        castleShade: "#96a7d8",
+        pineDark: "#1c4a42",
+        pineLight: "#2e7365",
+        foliageWarm: "#d96b52",
+        foliageGold: "#eab308",
+        castleWall: "#e2e8f8",
+        castleShade: "#94a3d4",
         castleRoof: "#e06b58",
         castleFlag: "#ffd166",
-        sea0: "#1a284f",
-        sea1: "#142040",
+        sea0: "#203363",
+        sea1: "#18274d",
+        sea2: "#111c3a",
+        seaFoam: "#8da4ea",
         seaWave: "#6880c9",
+        pierWood: "#785745",
         boatSail: "#eef2ff",
         boatSailShade: "#b8c5eb",
         boatHull: "#d96b52",
       }
     : {
-        skyTop: "transparent",
-        skyLow: "rgba(182, 206, 245, 0.26)",
-        ridgeBack: "#92addf",
-        ridgeMid: "#708bc7",
+        mistDot: "rgba(130, 160, 224, 0.22)",
+        ridgeBack: "rgba(154, 179, 226, 0.56)",
+        ridgeMid: "#7892cc",
+        ridgeShade: "#637eb9",
         ridgeTop: "#5264d8",
-        pineDark: "#316e57",
-        pineLight: "#4b8e72",
+        pineDark: "#2d6e56",
+        pineLight: "#499173",
+        foliageWarm: "#d96b48",
+        foliageGold: "#e5a324",
         castleWall: "#f8fafc",
         castleShade: "#cbd5e1",
         castleRoof: "#d95b48",
         castleFlag: "#f59e0b",
-        sea0: "#7ea8de",
-        sea1: "#6a95cf",
-        seaWave: "#dcebff",
+        sea0: "#7ea9df",
+        sea1: "#6a95ce",
+        sea2: "#5781bb",
+        seaFoam: "#e6f0ff",
+        seaWave: "#cce0fc",
+        pierWood: "#8c644d",
         boatSail: "#ffffff",
         boatSailShade: "#dbe6f7",
         boatHull: "#cf5c44",
@@ -801,6 +852,13 @@ export const PixelMountainFooter: React.FC<PixelMountainFooterProps> = ({
           <div className="vp-style-popover-row">
             <span className="vp-meta">头图模式</span>
             <div className="vp-segmented">
+              <button
+                type="button"
+                className={`vp-segmented-btn ${activeHeroMode === "minimal" ? "is-active" : ""}`}
+                onClick={() => void applyHeroMode("minimal")}
+              >
+                极简顶栏
+              </button>
               <button
                 type="button"
                 className={`vp-segmented-btn ${activeHeroMode === "pixel" ? "is-active" : ""}`}
@@ -1028,9 +1086,15 @@ export const PixelMountainFooter: React.FC<PixelMountainFooterProps> = ({
 
       {/* Top Navigation & Legend Bar */}
       <div className="vp-pixel-footer-bar">
-        <span className="vp-pixel-footer-brand">VaultPilot 2.0</span>
+        <span className="vp-pixel-footer-brand">
+          <span className="vp-footer-brand-mark" aria-hidden="true" />
+          <span>VaultPilot</span>
+          <span className="vp-footer-brand-ver">2.0</span>
+        </span>
         <span className="vp-pixel-footer-caption">
-          山脊是最近 85 天的贡献 · 帆船是这一段专注的进度
+          {isBreak
+            ? "山脊是最近 85 天的贡献 · 小鸭子在陪你休息"
+            : "山脊是最近 85 天的贡献 · 帆船是这一段专注的进度"}
         </span>
         <div className="vp-footer-links">
           <button
@@ -1040,7 +1104,6 @@ export const PixelMountainFooter: React.FC<PixelMountainFooterProps> = ({
           >
             速记
           </button>
-          <span className="vp-footer-sep" aria-hidden="true">|</span>
           <button
             type="button"
             className="vp-footer-link-btn"
@@ -1048,53 +1111,6 @@ export const PixelMountainFooter: React.FC<PixelMountainFooterProps> = ({
           >
             Tempo
           </button>
-          <span className="vp-footer-sep" aria-hidden="true">|</span>
-          <button
-            type="button"
-            className="vp-footer-link-btn"
-            onClick={() => void plugin.openRssView()}
-          >
-            RSS 阅读
-          </button>
-          <span className="vp-footer-sep" aria-hidden="true">|</span>
-          <button
-            type="button"
-            className="vp-footer-link-btn"
-            onClick={() => void plugin.openAICopilot({ attachActiveNote: true })}
-          >
-            AI 副驾驶
-          </button>
-          <span className="vp-footer-sep" aria-hidden="true">|</span>
-          <button
-            type="button"
-            className="vp-footer-link-btn"
-            onClick={() => void plugin.openSecretVault()}
-          >
-            凭证保险箱
-          </button>
-          <span className="vp-footer-sep" aria-hidden="true">|</span>
-          <button
-            type="button"
-            className="vp-footer-link-btn vp-wxlink-footer-btn"
-            onClick={() => void plugin.openWXLinkView()}
-            title="打开 WXLink 微信双向通道"
-          >
-            {plugin.wxlinkService?.getConnState() === "connected" && (
-              <span className="vp-wxlink-footer-dot" aria-hidden="true" />
-            )}
-            <span>微信通道</span>
-          </button>
-          <span className="vp-footer-sep" aria-hidden="true">|</span>
-          <button
-            type="button"
-            className="vp-footer-link-btn"
-            onClick={() =>
-              void plugin.digestGenerator.generateWeeklyDigest(plugin.aiProvider.isConfigured())
-            }
-          >
-            周报
-          </button>
-          <span className="vp-footer-sep" aria-hidden="true">|</span>
           <button
             type="button"
             className={`vp-footer-link-btn ${popoverOpen ? "is-active" : ""}`}
@@ -1102,7 +1118,6 @@ export const PixelMountainFooter: React.FC<PixelMountainFooterProps> = ({
           >
             换画风
           </button>
-          <span className="vp-footer-sep" aria-hidden="true">|</span>
           <button
             type="button"
             className="vp-footer-link-btn"
@@ -1117,39 +1132,36 @@ export const PixelMountainFooter: React.FC<PixelMountainFooterProps> = ({
       {showScenery && (
         <svg
           className="vp-pixel-footer-svg"
-          viewBox={`0 0 ${svgW} 100`}
+          viewBox={`0 0 ${svgW} ${svgH}`}
           preserveAspectRatio="xMidYMax slice"
           shapeRendering="crispEdges"
           role="img"
           aria-label="最近 85 天贡献山脊与当前专注帆船进度"
         >
-          <rect x="0" y="0" width={svgW} height={seaY} fill={pal.skyLow} />
-
-          {/* Background softened mountain ridge */}
-          {colHeights.map((h, i) => {
-            const { x, w } = colRect(i);
-            const smoothH = Math.round(
-              ((colHeights[Math.max(0, i - 2)] +
-                colHeights[Math.max(0, i - 1)] +
-                h +
-                colHeights[Math.min(totalCols - 1, i + 1)] +
-                colHeights[Math.min(totalCols - 1, i + 2)]) /
-                5) *
-                0.86
-            );
-            const y = Math.max(24, seaY - smoothH - 4);
-            return (
+          {/* Subtle Pixel Dither Mist over Far Peaks (transparent sky, no opaque band) */}
+          <g fill={pal.mistDot}>
+            {Array.from({ length: 24 }, (_, idx) => (
               <rect
-                key={`bg-${i}`}
-                x={x}
-                y={y}
-                width={w}
-                height={seaY - y}
-                fill={pal.ridgeBack}
-                opacity={0.5}
+                key={`mist-${idx}`}
+                x={idx * 40 + (idx % 2) * 14}
+                y={34 + (idx % 4) * 5}
+                width="3"
+                height="2"
               />
-            );
-          })}
+            ))}
+          </g>
+
+          {/* Far Rolling Alpine Backdrop */}
+          {farRange.map((seg, i) => (
+            <rect
+              key={`far-${i}`}
+              x={seg.x}
+              y={seg.y}
+              width={seg.w}
+              height={seg.h}
+              fill={pal.ridgeBack}
+            />
+          ))}
 
           {/* Primary 85-day smoothed data-driven mountain ridge */}
           {colHeights.map((h, i) => {
@@ -1158,27 +1170,54 @@ export const PixelMountainFooter: React.FC<PixelMountainFooterProps> = ({
             return (
               <g key={`fg-${i}`}>
                 <rect x={x} y={y} width={w} height={h} fill={pal.ridgeMid} />
+                {h > 16 && (
+                  <rect
+                    x={x + Math.floor(w / 2)}
+                    y={y + 6}
+                    width={Math.max(1, Math.ceil(w / 2))}
+                    height={h - 6}
+                    fill={pal.ridgeShade}
+                  />
+                )}
                 <rect x={x} y={y} width={w} height={2} fill={pal.ridgeTop} />
               </g>
             );
           })}
 
-          {/* Foothill pixel pine clusters */}
-          {pineClusters.map((px) => (
-            <g key={`pine-${px}`} transform={`translate(${px}, ${seaY - 10})`}>
-              <rect x="4" y="8" width="2" height="2" fill={pal.ridgeBack} />
-              <rect x="1" y="5" width="8" height="3" fill={pal.pineDark} />
-              <rect x="2" y="2" width="6" height="3" fill={pal.pineLight} />
-              <rect x="4" y="0" width="2" height="2" fill={pal.pineLight} />
+          {/* Foothill Coastal Pixel Pines & Autumn Shrubs */}
+          {foliageClusters.map((item) => (
+            <g key={`foliage-${item.x}`} transform={`translate(${item.x}, ${seaY - 10})`}>
+              <rect x="4" y="8" width="2" height="2" fill={pal.ridgeShade} />
+              <rect
+                x="1"
+                y="5"
+                width="8"
+                height="3"
+                fill={item.warm ? pal.foliageWarm : pal.pineDark}
+              />
+              <rect
+                x="2"
+                y="2"
+                width="6"
+                height="3"
+                fill={item.warm ? pal.foliageGold : pal.pineLight}
+              />
+              <rect
+                x="4"
+                y="0"
+                width="2"
+                height="2"
+                fill={item.warm ? pal.foliageGold : pal.pineLight}
+              />
 
-              <rect x="14" y="8" width="2" height="2" fill={pal.ridgeBack} />
+              <rect x="14" y="8" width="2" height="2" fill={pal.ridgeShade} />
               <rect x="11" y="5" width="8" height="3" fill={pal.pineDark} />
               <rect x="12" y="3" width="6" height="2" fill={pal.pineLight} />
               <rect x="14" y="1" width="2" height="2" fill={pal.pineLight} />
             </g>
           ))}
 
-          {/* Pixel Castle perched atop the true highest smoothed peak */}
+          {/* Pixel Castle perched atop the highest smoothed contribution peak */}
           <g transform={`translate(${castleX}, ${castleY})`}>
             <title>
               {ridge?.peakDate
@@ -1186,60 +1225,90 @@ export const PixelMountainFooter: React.FC<PixelMountainFooterProps> = ({
                 : "近 85 天贡献巅峰"}
             </title>
             {/* Main keep & battlements */}
-            <rect x="2" y="6" width="12" height="8" fill={pal.castleWall} />
-            <rect x="11" y="6" width="3" height="8" fill={pal.castleShade} />
+            <rect x="2" y="6" width="12" height="9" fill={pal.castleWall} />
+            <rect x="11" y="6" width="3" height="9" fill={pal.castleShade} />
             <rect x="1" y="4" width="3" height="2" fill={pal.castleWall} />
             <rect x="6" y="4" width="4" height="2" fill={pal.castleWall} />
             <rect x="12" y="4" width="3" height="2" fill={pal.castleShade} />
-            {/* Central spire */}
+            {/* Central spire & pennant */}
             <rect x="5" y="2" width="6" height="3" fill={pal.castleRoof} />
             <rect x="7" y="0" width="1" height="3" fill={pal.castleShade} />
             <rect x="8" y="0" width="4" height="2" fill={pal.castleFlag} />
             {/* Warm lit castle windows */}
-            <rect x="5" y="9" width="2" height="2" fill="#ffd166" />
-            <rect x="9" y="9" width="2" height="2" fill="#ffd166" />
+            <rect x="4" y="9" width="2" height="3" fill="#ffd166" />
+            <rect x="9" y="9" width="2" height="3" fill="#ffd166" />
           </g>
 
-          {/* Layered Pixel Sea */}
-          <rect x="0" y={seaY} width={svgW} height="14" fill={pal.sea0} />
-          <rect x="0" y={seaY + 14} width={svgW} height="16" fill={pal.sea1} />
+          {/* Small Coastal Wooden Pier & Moored Skiffs near right shore */}
+          <g transform={`translate(${svgW - 118}, ${seaY - 2})`}>
+            <rect x="0" y="0" width="28" height="2" fill={pal.pierWood} />
+            <rect x="4" y="2" width="2" height="4" fill={pal.pierWood} />
+            <rect x="16" y="2" width="2" height="4" fill={pal.pierWood} />
+            <rect x="34" y="1" width="12" height="3" fill={pal.boatHull} />
+            <rect x="38" y="-3" width="1" height="4" fill={pal.castleShade} />
+            <rect x="39" y="-3" width="4" height="2" fill={pal.boatSail} />
+            <rect x="54" y="2" width="10" height="2" fill={pal.boatHull} />
+          </g>
 
-          {/* Gentle sea wave highlights across full 1440px span */}
+          {/* Layered 3-Band Pixel Ocean reaching bottom edge */}
+          <rect x="0" y={seaY} width={svgW} height="12" fill={pal.sea0} />
+          <rect x="0" y={seaY + 12} width={svgW} height="14" fill={pal.sea1} />
+          <rect x="0" y={seaY + 26} width={svgW} height={svgH - (seaY + 26)} fill={pal.sea2} />
+
+          {/* Crisp shoreline foam & ocean shimmer */}
+          <g fill={pal.seaFoam} opacity={0.7}>
+            <rect x="28" y={seaY} width="24" height="1" />
+            <rect x="132" y={seaY} width="32" height="1" />
+            <rect x="280" y={seaY} width="20" height="1" />
+            <rect x="424" y={seaY} width="34" height="1" />
+            <rect x="590" y={seaY} width="28" height="1" />
+            <rect x="748" y={seaY} width="36" height="1" />
+          </g>
           <g fill={pal.seaWave} opacity={0.55}>
-            <rect x="44" y={seaY + 5} width="26" height="1" />
-            <rect x="196" y={seaY + 10} width="34" height="1" />
-            <rect x="368" y={seaY + 6} width="24" height="1" />
-            <rect x="540" y={seaY + 10} width="32" height="1" />
-            <rect x="720" y={seaY + 5} width="28" height="1" />
-            <rect x="910" y={seaY + 10} width="36" height="1" />
-            <rect x="1105" y={seaY + 6} width="26" height="1" />
-            <rect x="1290" y={seaY + 9} width="34" height="1" />
-            <rect x="118" y={seaY + 21} width="28" height="1" />
-            <rect x="430" y={seaY + 23} width="36" height="1" />
-            <rect x="795" y={seaY + 20} width="30" height="1" />
-            <rect x="1185" y={seaY + 22} width="34" height="1" />
+            <rect x="64" y={seaY + 6} width="26" height="1" />
+            <rect x="210" y={seaY + 9} width="34" height="1" />
+            <rect x="368" y={seaY + 5} width="24" height="1" />
+            <rect x="520" y={seaY + 10} width="32" height="1" />
+            <rect x="690" y={seaY + 6} width="28" height="1" />
+            <rect x="850" y={seaY + 8} width="30" height="1" />
+            <rect x="140" y={seaY + 19} width="28" height="1" />
+            <rect x="460" y={seaY + 20} width="36" height="1" />
+            <rect x="740" y={seaY + 18} width="30" height="1" />
           </g>
 
-          {/* Focus Progress Pixel Sailboat */}
-          <g transform={`translate(${boatX}, ${boatY})`}>
-            <title>{`当前专注进度：${Math.round(clampedProgress * 100)}%`}</title>
-            {/* Mast & pennant */}
-            <rect x="9" y="0" width="1" height="12" fill={pal.castleShade} />
-            <rect x="10" y="0" width="4" height="2" fill={pal.castleFlag} />
-            {/* Main sail */}
-            <rect x="10" y="3" width="4" height="2" fill={pal.boatSail} />
-            <rect x="10" y="5" width="6" height="2" fill={pal.boatSail} />
-            <rect x="10" y="7" width="8" height="3" fill={pal.boatSailShade} />
-            {/* Front jib sail */}
-            <rect x="6" y="5" width="3" height="2" fill={pal.boatSailShade} />
-            <rect x="4" y="7" width="5" height="3" fill={pal.boatSail} />
-            {/* Hull */}
-            <rect x="2" y="11" width="18" height="2" fill={pal.boatHull} />
-            <rect x="4" y="13" width="14" height="2" fill={pal.boatHull} />
-            {/* Water wake */}
-            <rect x="-10" y="14" width="10" height="1" fill={pal.seaWave} opacity={0.8} />
-            <rect x="-18" y="15" width="7" height="1" fill={pal.seaWave} opacity={0.5} />
-          </g>
+          {/* Focus Progress Sailboat or Break Pixel Yellow Duck */}
+          {isBreak ? (
+            <g transform={`translate(${boatX}, ${boatY - 2})`}>
+              <title>{`休息放松中 · 当前休息进度：${Math.round(clampedProgress * 100)}%`}</title>
+              <rect x="9" y="0" width="5" height="1" fill="#b45309" />
+              <rect x="8" y="1" width="6" height="5" fill="#facc15" />
+              <rect x="9" y="1" width="4" height="1" fill="#fef08a" />
+              <rect x="12" y="2" width="1" height="1" fill="#0f172a" />
+              <rect x="14" y="3" width="3" height="2" fill="#f97316" />
+              <rect x="1" y="5" width="3" height="2" fill="#fde047" />
+              <rect x="3" y="6" width="11" height="5" fill="#facc15" />
+              <rect x="2" y="7" width="12" height="3" fill="#eab308" />
+              <rect x="5" y="7" width="6" height="3" fill="#fef9c3" />
+              <rect x="2" y="11" width="12" height="1" fill="#a16207" opacity={0.45} />
+              <rect x="-1" y="12" width="17" height="1" fill={pal.seaWave} opacity={0.9} />
+              <rect x="-9" y="13" width="8" height="1" fill={pal.seaWave} opacity={0.6} />
+            </g>
+          ) : (
+            <g transform={`translate(${boatX}, ${boatY - 4})`}>
+              <title>{`当前专注进度：${Math.round(clampedProgress * 100)}%`}</title>
+              <rect x="9" y="0" width="1" height="12" fill={pal.castleShade} />
+              <rect x="10" y="0" width="4" height="2" fill={pal.castleFlag} />
+              <rect x="10" y="3" width="4" height="2" fill={pal.boatSail} />
+              <rect x="10" y="5" width="6" height="2" fill={pal.boatSail} />
+              <rect x="10" y="7" width="8" height="3" fill={pal.boatSailShade} />
+              <rect x="6" y="5" width="3" height="2" fill={pal.boatSailShade} />
+              <rect x="4" y="7" width="5" height="3" fill={pal.boatSail} />
+              <rect x="2" y="11" width="18" height="2" fill={pal.boatHull} />
+              <rect x="4" y="13" width="14" height="2" fill={pal.boatHull} />
+              <rect x="-10" y="14" width="10" height="1" fill={pal.seaWave} opacity={0.85} />
+              <rect x="-18" y="15" width="7" height="1" fill={pal.seaWave} opacity={0.55} />
+            </g>
+          )}
         </svg>
       )}
     </footer>

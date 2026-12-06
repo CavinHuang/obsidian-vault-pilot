@@ -1,6 +1,6 @@
 import { uiAction } from "./utils/uiAction";
 import { getBuiltInArtwork, migrateBuiltInArtworkPath } from "./assets/builtInArtwork";
-import { debounce, FileSystemAdapter, normalizePath, Notice, Platform, Plugin, setIcon, TFile, WorkspaceLeaf } from "obsidian";
+import { debounce, FileSystemAdapter, normalizePath, Notice, Platform, Plugin, setIcon, TAbstractFile, TFile, TFolder, WorkspaceLeaf } from "obsidian";
 import { DEFAULT_RSS_SETTINGS, DEFAULT_SETTINGS, DEFAULT_WXLINK_AGENT_SETTINGS, DEFAULT_WXLINK_SETTINGS, THEME_RECIPES } from "./settings/defaults";
 import {
   CaptureTypeId,
@@ -58,6 +58,16 @@ import { GovernanceTabId } from "./ui/components/GovernancePanel";
 import { MemoStreamView, VIEW_TYPE_MEMO_STREAM } from "./ui/MemoStreamView";
 import { AsrView, VIEW_TYPE_ASR } from "./ui/AsrView";
 import { VIEW_TYPE_WECHAT_PUBLISHER, WeChatPublisherView } from "./ui/WeChatPublisherView";
+import { ImageBgModal } from "./ui/wechat/ImageBgModal";
+import { WechatManagerModal } from "./ui/wechat/WechatManagerModal";
+import { NotePubModal } from "./ui/wechat/NotePubModal";
+import { WidgetsModal } from "./ui/wechat/WidgetsModal";
+import {
+  PUBLISH_LIST_FIELD,
+  resolveAccount,
+  resolveMerge,
+  resolvePublishList,
+} from "./features/WeChatFormatter";
 import {
   AICopilotView,
   OpenAICopilotOptions,
@@ -70,8 +80,10 @@ import { RssReaderView, VIEW_TYPE_RSS } from "./ui/RssReaderView";
 import { VIEW_TYPE_WXLINK, WXLinkView } from "./ui/WXLinkView";
 import { RssService } from "./core/RssService";
 import { WXLinkService, ConnState } from "./wxlink/WXLinkService";
+import { extractLinks } from "./wxlink/core/article";
 import { WXLINK_FOLDER_KEYS, isValidSingleNoteMarker } from "./wxlink/helpers";
 import { buildSendFailure } from "./wxlink/i18n";
+import { ArticleExtractorModal } from "./ui/ArticleExtractorModal";
 import { QuickCaptureModal } from "./ui/QuickCaptureModal";
 import { FilingAdvisorModal, LinkSuggesterModal, SmartTriageModal } from "./ui/AIModals";
 import { TranslationModal } from "./ui/TranslationModal";
@@ -102,6 +114,45 @@ const READING_WIDTH_PRESETS: ReadonlyArray<{
   { id: "comfortable", shortLabel: "精读", label: "精读", pxLabel: "800px" },
   { id: "wide", shortLabel: "宽幅", label: "宽幅", pxLabel: "1080px" },
   { id: "full", shortLabel: "全宽", label: "全宽", pxLabel: "100%" },
+];
+
+const MANAGED_THEME_CLASSES: ReadonlyArray<string> = [
+  "vp-chrome-theme",
+  "vp-reading-theme",
+  "vp-reading-topbar-on",
+  "vp-hide-properties",
+  "vp-minimap-on",
+  "vp-font-sans",
+  "vp-font-serif",
+  "vp-font-wenkai",
+  "vp-style-mist-azure",
+  "vp-style-warm-paper",
+  "vp-style-pastel-aurora",
+  "vp-style-midnight-indigo",
+  "vp-glass-wallpaper",
+  "vp-glass-aurora",
+  "vp-glass-photo",
+  "vp-wallpaper-crisp",
+  "vp-glass-window",
+  "vp-glass-mica",
+  "vp-glass-acrylic",
+  "vp-read-w-comfortable",
+  "vp-read-w-wide",
+  "vp-read-w-full",
+  "vp-read-accent-indigo",
+  "vp-read-accent-emerald",
+  "vp-read-accent-terracotta",
+  "vp-read-accent-violet",
+  "vp-read-accent-amber",
+  "vp-read-accent-theme",
+  "vp-read-accent-minimal",
+  "vp-read-accent-custom",
+  "vp-radius-sharp",
+  "vp-radius-rounded",
+  "vp-radius-soft",
+  "vp-depth-flat",
+  "vp-depth-balanced",
+  "vp-depth-elevated",
 ];
 
 export default class VaultPilotPlugin extends Plugin {
@@ -149,6 +200,8 @@ export default class VaultPilotPlugin extends Plugin {
   private debouncedTrackInteraction!: (file?: TFile) => void;
   private lastActiveMarkdownFile: TFile | null = null;
   private addedTranslucentClass = false;
+  private appliedWindowGlassMode: GlassMode | null = null;
+  private appliedNativeVibrancy = false;
   private pendingV2MigrationSave = false;
   private wxlinkInitPromise: Promise<void> | null = null;
   private unloaded = false;
@@ -264,6 +317,9 @@ export default class VaultPilotPlugin extends Plugin {
     this.addRibbonIcon("newspaper", "打开 VaultPilot RSS 阅读器", () => {
       uiAction(() => this.openRssView())();
     });
+    this.addRibbonIcon("file-down", "VaultPilot 文章提取（公众号 / X / 网页）", () => {
+      this.openArticleExtractorModal();
+    });
 
     // Status bar
     this.statusBarEl = this.addStatusBarItem();
@@ -361,6 +417,11 @@ export default class VaultPilotPlugin extends Plugin {
       callback: uiAction(() => this.openMemoStreamView()),
     });
     this.addCommand({
+      id: "extract-web-article",
+      name: "文章提取：抓取公众号 / X / 网页文章为 Markdown (Extract Article)",
+      callback: () => this.openArticleExtractorModal(),
+    });
+    this.addCommand({
       id: "toggle-asr-floating",
       name: "打开/关闭语音悬浮小窗 (Toggle Floating Voice ASR)",
       callback: () => this.toggleAsrFloatingWindow(),
@@ -379,6 +440,60 @@ export default class VaultPilotPlugin extends Plugin {
       id: "open-wechat-publisher",
       name: "打开公众号排版与发布预览 (Open WeChat Publisher)",
       callback: uiAction(() => this.openWeChatPublisherView()),
+    });
+    this.addCommand({
+      id: "note-to-mp-widget",
+      name: "插入样式小部件 (Insert WeChat Widget)",
+      callback: () => this.openWidgetsModal(),
+    });
+    this.addCommand({
+      id: "note-to-mp-image-background",
+      name: "图片背景设置 (Image Background Settings)",
+      callback: () => this.openImageBgModal(),
+    });
+    this.addCommand({
+      id: "note-to-mp-wechat-manager",
+      name: "公众号内容管理 (WeChat Draft & Media Manager)",
+      callback: () => this.openWechatManagerModal(),
+    });
+    this.addCommand({
+      id: "note-to-mp-pub",
+      name: "发布公众号文章 (Publish Current Note to WeChat)",
+      callback: () => {
+        const file = this.app.workspace.getActiveFile();
+        if (!(file instanceof TFile)) {
+          new Notice("请先打开要发布的笔记再执行发布");
+          return;
+        }
+        if (file.extension.toLowerCase() !== "md") {
+          new Notice("只能发布 Markdown 文件");
+          return;
+        }
+        new NotePubModal(this.app, this, [file], false).open();
+      },
+    });
+    this.addCommand({
+      id: "note-to-mp-batch-pub",
+      name: "批量发布公众号文章 (Batch Publish from Frontmatter)",
+      callback: () => {
+        const file = this.app.workspace.getActiveFile();
+        if (!(file instanceof TFile) || file.extension.toLowerCase() !== "md") {
+          new Notice("请先打开作为发布参数的 Markdown 笔记");
+          return;
+        }
+        const notes = resolvePublishList(this.app, file);
+        if (notes.length === 0) {
+          new Notice(`未找到可发布的笔记，请在笔记属性中配置「${PUBLISH_LIST_FIELD}」`);
+          return;
+        }
+        new NotePubModal(
+          this.app,
+          this,
+          notes,
+          resolveMerge(this.app, file),
+          resolveAccount(this.app, file)
+        ).open();
+      },
     });
     this.addCommand({
       id: "open-recall-vault",
@@ -715,6 +830,14 @@ export default class VaultPilotPlugin extends Plugin {
                 }
               })
           );
+          if (extractLinks(sel).length > 0) {
+            menu.addItem((item) =>
+              item
+                .setTitle("VaultPilot：提取选中链接为文章笔记")
+                .setIcon("file-down")
+                .onClick(() => this.openArticleExtractorModal(sel))
+            );
+          }
         }
         if (info.file && info.file.extension === "md") {
           menu.addItem((item) =>
@@ -799,6 +922,53 @@ export default class VaultPilotPlugin extends Plugin {
               .onClick(() => this.openFilingAdvisorForPath(file.path))
           );
         }
+        const collectMd = (target: TAbstractFile): TFile[] => {
+          if (target instanceof TFile) {
+            return target.extension.toLowerCase() === "md" ? [target] : [];
+          }
+          if (target instanceof TFolder) {
+            return target.children.filter(
+              (c): c is TFile => c instanceof TFile && c.extension.toLowerCase() === "md"
+            );
+          }
+          return [];
+        };
+        const targetNotes = collectMd(file);
+        if (targetNotes.length > 0) {
+          menu.addItem((item) =>
+            item
+              .setTitle("发布到公众号")
+              .setIcon("send")
+              .onClick(() => new NotePubModal(this.app, this, targetNotes, false).open())
+          );
+          menu.addItem((item) =>
+            item
+              .setTitle("合并发布到公众号")
+              .setIcon("send")
+              .onClick(() => new NotePubModal(this.app, this, targetNotes, true).open())
+          );
+        }
+      })
+    );
+
+    this.registerEvent(
+      this.app.workspace.on("files-menu", (menu, files) => {
+        const mdNotes = files.filter(
+          (f): f is TFile => f instanceof TFile && f.extension.toLowerCase() === "md"
+        );
+        if (mdNotes.length === 0) return;
+        menu.addItem((item) =>
+          item
+            .setTitle("发布到公众号")
+            .setIcon("send")
+            .onClick(() => new NotePubModal(this.app, this, mdNotes, false).open())
+        );
+        menu.addItem((item) =>
+          item
+            .setTitle("合并发布到公众号")
+            .setIcon("send")
+            .onClick(() => new NotePubModal(this.app, this, mdNotes, true).open())
+        );
       })
     );
 
@@ -829,6 +999,7 @@ export default class VaultPilotPlugin extends Plugin {
 
     this.registerEvent(
       this.app.workspace.on("css-change", () => {
+        this.applyReadingTheme();
         this.newTabLauncher.enhanceEmptyLeaves();
       })
     );
@@ -941,44 +1112,10 @@ export default class VaultPilotPlugin extends Plugin {
     this.readingSettingsPopover?.cleanup();
     this.newTabLauncher?.cleanup();
     this.asrFloatingWindow?.destroy();
-    this.applyWindowTransparency("off");
+    this.applyWindowTransparency("off", true);
+    this.appliedWindowGlassMode = null;
     document.body.classList.remove(
-      "vp-chrome-theme",
-      "vp-reading-theme",
-      "vp-reading-topbar-on",
-      "vp-hide-properties",
-      "vp-minimap-on",
-      "vp-font-sans",
-      "vp-font-serif",
-      "vp-font-wenkai",
-      "vp-style-mist-azure",
-      "vp-style-warm-paper",
-      "vp-style-pastel-aurora",
-      "vp-style-midnight-indigo",
-      "vp-glass-wallpaper",
-      "vp-glass-aurora",
-      "vp-glass-photo",
-      "vp-wallpaper-crisp",
-      "vp-glass-window",
-      "vp-glass-mica",
-      "vp-glass-acrylic",
-      "vp-read-w-comfortable",
-      "vp-read-w-wide",
-      "vp-read-w-full",
-      "vp-read-accent-indigo",
-      "vp-read-accent-emerald",
-      "vp-read-accent-terracotta",
-      "vp-read-accent-violet",
-      "vp-read-accent-amber",
-      "vp-read-accent-theme",
-      "vp-read-accent-minimal",
-      "vp-read-accent-custom",
-      "vp-radius-sharp",
-      "vp-radius-rounded",
-      "vp-radius-soft",
-      "vp-depth-flat",
-      "vp-depth-balanced",
-      "vp-depth-elevated",
+      ...MANAGED_THEME_CLASSES,
       "vp-cloze-mask",
       "vp-zen-focus"
     );
@@ -1030,7 +1167,13 @@ export default class VaultPilotPlugin extends Plugin {
     rt.surfaceDepth = recipe.surfaceDepth;
     if (recipe.bannerImagePath) {
       this.settings.heroAutoByTime = false;
-      this.settings.bannerImagePath = recipe.bannerImagePath;
+      if (this.resolveImageResourceUrl(recipe.bannerImagePath)) {
+        this.settings.bannerImagePath = recipe.bannerImagePath;
+      } else if (recipe.fallbackBannerImagePath && this.resolveImageResourceUrl(recipe.fallbackBannerImagePath)) {
+        this.settings.bannerImagePath = recipe.fallbackBannerImagePath;
+      } else {
+        this.settings.bannerImagePath = recipe.bannerImagePath;
+      }
     }
     this.settings.heroCompact = recipe.heroHeight === "compact";
     await this.saveSettings();
@@ -1228,7 +1371,23 @@ export default class VaultPilotPlugin extends Plugin {
     st.setProperty("--vp-accent-border", `rgba(${r}, ${g}, ${b}, ${isDark ? 0.42 : 0.32})`);
   }
 
-  public applyWindowTransparency(mode: GlassMode): { supported: boolean; message: string } {
+  private setBodyCssProp(name: string, value: string): void {
+    if (document.body.style.getPropertyValue(name) !== value) {
+      document.body.style.setProperty(name, value);
+    }
+  }
+
+  private removeBodyCssProp(name: string): void {
+    if (document.body.style.getPropertyValue(name)) {
+      document.body.style.removeProperty(name);
+    }
+  }
+
+  public applyWindowTransparency(mode: GlassMode, force = false): { supported: boolean; message: string } {
+    if (!force && this.appliedWindowGlassMode === mode && this.lastWindowGlassStatus !== null) {
+      return this.lastWindowGlassStatus;
+    }
+
     let win: {
       setBackgroundMaterial?: (material: string) => void;
       setBackgroundColor?: (color: string) => void;
@@ -1278,6 +1437,7 @@ export default class VaultPilotPlugin extends Plugin {
                 ? "已启用 Win11 Mica 云母原生窗口材质"
                 : "已启用 Win11 Acrylic 亚克力原生窗口材质（Win11 DWM 规范在失焦时会退回纯色，若需双屏零变色建议切换「壁纸磨砂玻璃」）",
           };
+          this.appliedWindowGlassMode = mode;
           this.lastWindowGlassStatus = status;
           return status;
         } catch {
@@ -1288,6 +1448,7 @@ export default class VaultPilotPlugin extends Plugin {
           const macMaterial = mode === "window-mica" ? "sidebar" : "under-window";
           win.setVibrancy(macMaterial);
           win.setBackgroundColor?.("#00000000");
+          this.appliedNativeVibrancy = true;
           const translucencyEnabled = Boolean(
             (this.app.vault as unknown as { getConfig?: (key: string) => unknown }).getConfig?.("translucency")
           );
@@ -1301,6 +1462,7 @@ export default class VaultPilotPlugin extends Plugin {
               ? `已启用 ${label}（已关闭多余二次模糊以保持 120Hz 顺滑）`
               : `已启用 ${label}（建议同时开启 Obsidian「外观 → 半透明窗口」并关闭系统「降低透明度」；全屏请使用平铺而非原生绿色全屏空间）`,
           };
+          this.appliedWindowGlassMode = mode;
           this.lastWindowGlassStatus = status;
           return status;
         } catch {
@@ -1313,6 +1475,7 @@ export default class VaultPilotPlugin extends Plugin {
         message:
           "当前 Obsidian 未暴露 Electron 原生窗口材质接口，已启用透明 CSS（可搭配 Mica For Everyone 透出桌面，或切换「壁纸磨砂玻璃」实现开箱即用零残影磨砂）",
       };
+      this.appliedWindowGlassMode = mode;
       this.lastWindowGlassStatus = fallback;
       return fallback;
     }
@@ -1324,9 +1487,17 @@ export default class VaultPilotPlugin extends Plugin {
     }
     try {
       if (process.platform === "win32" && typeof win?.setBackgroundMaterial === "function") {
-        win.setBackgroundMaterial("none");
+        if (force || this.appliedWindowGlassMode === "window-mica" || this.appliedWindowGlassMode === "window-acrylic") {
+          win.setBackgroundMaterial("none");
+        }
       } else if (process.platform === "darwin" && typeof win?.setVibrancy === "function") {
-        win.setVibrancy(null);
+        if (this.appliedNativeVibrancy) {
+          const translucencyEnabled = Boolean(
+            (this.app.vault as unknown as { getConfig?: (key: string) => unknown }).getConfig?.("translucency")
+          );
+          win.setVibrancy(translucencyEnabled ? "under-window" : null);
+          this.appliedNativeVibrancy = false;
+        }
       }
     } catch {
       // ignore teardown errors
@@ -1334,8 +1505,9 @@ export default class VaultPilotPlugin extends Plugin {
 
     const status =
       mode === "wallpaper-glass"
-        ? { supported: true, message: "已启用壁纸磨砂玻璃（Windows 零残影渲染）" }
+        ? { supported: true, message: "已启用壁纸磨砂玻璃（全平台零残影渲染）" }
         : { supported: true, message: "已关闭全局磨砂，使用纯净实色主题" };
+    this.appliedWindowGlassMode = mode;
     this.lastWindowGlassStatus = mode === "off" ? null : status;
     return status;
   }
@@ -1343,44 +1515,7 @@ export default class VaultPilotPlugin extends Plugin {
   applyReadingTheme(): void {
     const rt = this.settings.readingTheme;
     const cl = document.body.classList;
-    cl.remove(
-      "vp-chrome-theme",
-      "vp-reading-theme",
-      "vp-reading-topbar-on",
-      "vp-hide-properties",
-      "vp-minimap-on",
-      "vp-font-sans",
-      "vp-font-serif",
-      "vp-font-wenkai",
-      "vp-style-mist-azure",
-      "vp-style-warm-paper",
-      "vp-style-pastel-aurora",
-      "vp-style-midnight-indigo",
-      "vp-glass-wallpaper",
-      "vp-glass-aurora",
-      "vp-glass-photo",
-      "vp-wallpaper-crisp",
-      "vp-glass-window",
-      "vp-glass-mica",
-      "vp-glass-acrylic",
-      "vp-read-w-comfortable",
-      "vp-read-w-wide",
-      "vp-read-w-full",
-      "vp-read-accent-indigo",
-      "vp-read-accent-emerald",
-      "vp-read-accent-terracotta",
-      "vp-read-accent-violet",
-      "vp-read-accent-amber",
-      "vp-read-accent-theme",
-      "vp-read-accent-minimal",
-      "vp-read-accent-custom",
-      "vp-radius-sharp",
-      "vp-radius-rounded",
-      "vp-radius-soft",
-      "vp-depth-flat",
-      "vp-depth-balanced",
-      "vp-depth-elevated"
-    );
+    const desired = new Set<string>();
 
     const validStyles: VisualStyleId[] = [
       "mist-azure",
@@ -1391,7 +1526,7 @@ export default class VaultPilotPlugin extends Plugin {
     const visualStyle: VisualStyleId = validStyles.includes(rt.visualStyle)
       ? rt.visualStyle
       : "mist-azure";
-    cl.add(`vp-style-${visualStyle}`);
+    desired.add(`vp-style-${visualStyle}`);
 
     const validAccents: ReadingAccentPreset[] = [
       "indigo",
@@ -1404,7 +1539,7 @@ export default class VaultPilotPlugin extends Plugin {
       "custom",
     ];
     const accent: ReadingAccentPreset = validAccents.includes(rt.accent) ? rt.accent : "indigo";
-    cl.add(`vp-read-accent-${accent}`);
+    desired.add(`vp-read-accent-${accent}`);
 
     const fixedAccentHex: Partial<Record<ReadingAccentPreset, string>> = {
       terracotta: "#c85a3a",
@@ -1423,32 +1558,35 @@ export default class VaultPilotPlugin extends Plugin {
       rt.cornerStyle === "sharp" || rt.cornerStyle === "soft" ? rt.cornerStyle : "rounded";
     const surfaceDepth: SurfaceDepthPreset =
       rt.surfaceDepth === "flat" || rt.surfaceDepth === "elevated" ? rt.surfaceDepth : "balanced";
-    cl.add(`vp-radius-${cornerStyle}`, `vp-depth-${surfaceDepth}`);
+    desired.add(`vp-radius-${cornerStyle}`);
+    desired.add(`vp-depth-${surfaceDepth}`);
 
     if (rt.chromeTheme) {
-      cl.add("vp-chrome-theme");
+      desired.add("vp-chrome-theme");
     }
 
     if (rt.showProperties === false) {
-      cl.add("vp-hide-properties");
+      desired.add("vp-hide-properties");
     }
 
     if (this.settings.modules.readingRail) {
-      cl.add("vp-minimap-on");
+      desired.add("vp-minimap-on");
     }
 
     if (rt.enabled) {
       const fontPreset: ReadingFontPreset =
         rt.fontPreset === "serif" || rt.fontPreset === "wenkai" ? rt.fontPreset : "sans";
-      cl.add("vp-reading-theme", `vp-read-w-${rt.width}`, `vp-font-${fontPreset}`);
+      desired.add("vp-reading-theme");
+      desired.add(`vp-read-w-${rt.width}`);
+      desired.add(`vp-font-${fontPreset}`);
       if (rt.topProgressBar) {
-        cl.add("vp-reading-topbar-on");
+        desired.add("vp-reading-topbar-on");
       }
-      document.body.style.setProperty("--vp-read-font-size", `${rt.fontSizePx}px`);
-      document.body.style.setProperty("--vp-read-line-height", String(rt.lineHeight));
+      this.setBodyCssProp("--vp-read-font-size", `${rt.fontSizePx}px`);
+      this.setBodyCssProp("--vp-read-line-height", String(rt.lineHeight));
     } else {
-      document.body.style.removeProperty("--vp-read-font-size");
-      document.body.style.removeProperty("--vp-read-line-height");
+      this.removeBodyCssProp("--vp-read-font-size");
+      this.removeBodyCssProp("--vp-read-line-height");
     }
 
     // Dual-Mode Global Frosted Glass
@@ -1467,42 +1605,54 @@ export default class VaultPilotPlugin extends Plugin {
         : "center";
 
     if (rt.glassMode === "off") {
-      document.body.style.removeProperty("--vp-glass-alpha");
-      document.body.style.removeProperty("--vp-glass-blur");
-      document.body.style.removeProperty("--vp-glass-wallpaper-url");
-      document.body.style.removeProperty("--vp-wallpaper-blur");
-      document.body.style.removeProperty("--vp-wallpaper-opacity");
-      document.body.style.removeProperty("--vp-wallpaper-brightness");
-      document.body.style.removeProperty("--vp-wallpaper-saturate");
-      document.body.style.removeProperty("--vp-wallpaper-pos");
+      this.removeBodyCssProp("--vp-glass-alpha");
+      this.removeBodyCssProp("--vp-glass-blur");
+      this.removeBodyCssProp("--vp-glass-wallpaper-url");
+      this.removeBodyCssProp("--vp-wallpaper-blur");
+      this.removeBodyCssProp("--vp-wallpaper-opacity");
+      this.removeBodyCssProp("--vp-wallpaper-brightness");
+      this.removeBodyCssProp("--vp-wallpaper-saturate");
+      this.removeBodyCssProp("--vp-wallpaper-pos");
       this.applyWindowTransparency("off");
     } else if (rt.glassMode === "wallpaper-glass") {
-      cl.add("vp-glass-wallpaper");
+      desired.add("vp-glass-wallpaper");
       const wallpaperUrl = this.resolveActiveWallpaperUrl();
       if (rt.glassBackdrop === "aurora" || !wallpaperUrl) {
-        cl.add("vp-glass-aurora");
-        document.body.style.removeProperty("--vp-glass-wallpaper-url");
+        desired.add("vp-glass-aurora");
+        this.removeBodyCssProp("--vp-glass-wallpaper-url");
       } else {
-        cl.add("vp-glass-photo");
+        desired.add("vp-glass-photo");
         if (wpBlur === 0) {
-          cl.add("vp-wallpaper-crisp");
+          desired.add("vp-wallpaper-crisp");
         }
-        document.body.style.setProperty("--vp-glass-wallpaper-url", `url("${wallpaperUrl}")`);
+        this.setBodyCssProp("--vp-glass-wallpaper-url", `url("${wallpaperUrl}")`);
       }
-      document.body.style.setProperty("--vp-glass-alpha", alpha.toFixed(2));
-      document.body.style.setProperty("--vp-glass-blur", `${blurPx}px`);
-      document.body.style.setProperty("--vp-wallpaper-blur", `${wpBlur}px`);
-      document.body.style.setProperty("--vp-wallpaper-opacity", wpOpacity.toFixed(2));
-      document.body.style.setProperty("--vp-wallpaper-brightness", wpBrightness.toFixed(2));
-      document.body.style.setProperty("--vp-wallpaper-saturate", wpSaturation.toFixed(2));
-      document.body.style.setProperty("--vp-wallpaper-pos", wpPos);
+      this.setBodyCssProp("--vp-glass-alpha", alpha.toFixed(2));
+      this.setBodyCssProp("--vp-glass-blur", `${blurPx}px`);
+      this.setBodyCssProp("--vp-wallpaper-blur", `${wpBlur}px`);
+      this.setBodyCssProp("--vp-wallpaper-opacity", wpOpacity.toFixed(2));
+      this.setBodyCssProp("--vp-wallpaper-brightness", wpBrightness.toFixed(2));
+      this.setBodyCssProp("--vp-wallpaper-saturate", wpSaturation.toFixed(2));
+      this.setBodyCssProp("--vp-wallpaper-pos", wpPos);
       this.applyWindowTransparency("wallpaper-glass");
     } else {
-      cl.add("vp-glass-window", rt.glassMode === "window-mica" ? "vp-glass-mica" : "vp-glass-acrylic");
-      document.body.style.removeProperty("--vp-glass-wallpaper-url");
-      document.body.style.setProperty("--vp-glass-alpha", alpha.toFixed(2));
-      document.body.style.setProperty("--vp-glass-blur", `${blurPx}px`);
+      desired.add("vp-glass-window");
+      desired.add(rt.glassMode === "window-mica" ? "vp-glass-mica" : "vp-glass-acrylic");
+      this.removeBodyCssProp("--vp-glass-wallpaper-url");
+      this.setBodyCssProp("--vp-glass-alpha", alpha.toFixed(2));
+      this.setBodyCssProp("--vp-glass-blur", `${blurPx}px`);
       this.applyWindowTransparency(rt.glassMode);
+    }
+
+    for (const cls of MANAGED_THEME_CLASSES) {
+      if (!desired.has(cls) && cl.contains(cls)) {
+        cl.remove(cls);
+      }
+    }
+    for (const cls of desired) {
+      if (!cl.contains(cls)) {
+        cl.add(cls);
+      }
     }
 
     this.readingRailManager?.refresh();
@@ -1622,11 +1772,18 @@ export default class VaultPilotPlugin extends Plugin {
       : DEFAULT_SETTINGS.workbenchWidth;
 
     const validWeChatThemes: WeChatThemeId[] = [
+      "obsidian-light",
       "mason-green",
-      "editorial-warm",
-      "minimal-magazine",
+      "apple-minimal",
       "cobalt-tech",
+      "editorial-warm",
+      "orange-heart",
+      "minimal-magazine",
       "mist-bamboo",
+      "violet-grace",
+      "rose-editorial",
+      "indigo-classic",
+      "custom",
     ];
     let wechatTheme: WeChatThemeId = DEFAULT_SETTINGS.wechatTheme;
     if (saved?.wechatTheme === "tech-slate") {
@@ -1818,7 +1975,11 @@ export default class VaultPilotPlugin extends Plugin {
     if (!validVisualStyles.includes(mergedReadingTheme.visualStyle)) {
       mergedReadingTheme.visualStyle = DEFAULT_SETTINGS.readingTheme.visualStyle;
     }
-    if (mergedReadingTheme.heroMode !== "pixel" && mergedReadingTheme.heroMode !== "photo") {
+    if (
+      mergedReadingTheme.heroMode !== "minimal" &&
+      mergedReadingTheme.heroMode !== "pixel" &&
+      mergedReadingTheme.heroMode !== "photo"
+    ) {
       mergedReadingTheme.heroMode = DEFAULT_SETTINGS.readingTheme.heroMode;
     }
     const rawGlassMode = String(mergedReadingTheme.glassMode);
@@ -1942,9 +2103,90 @@ export default class VaultPilotPlugin extends Plugin {
       mergedAsr.autoAiPolish = DEFAULT_SETTINGS.asr.autoAiPolish;
     }
 
-    const mergedWeChatOptions = {
+    const rawWeChat = saved?.wechatOptions && typeof saved.wechatOptions === "object"
+      ? (saved.wechatOptions as Partial<VaultPilotSettings["wechatOptions"]>)
+      : {};
+    const validWeChatHighlights = new Set([
+      "xcode",
+      "github",
+      "github-dark",
+      "atom-one-dark",
+      "atom-one-light",
+      "tokyo-night",
+      "nord",
+      "solarized-light",
+    ]);
+    const validWeChatHeadingStyles = new Set(["theme", "bar", "center", "numbered", "clean"]);
+    const rawAccounts = Array.isArray(rawWeChat.accounts) ? rawWeChat.accounts : [];
+    const normalizedAccounts = rawAccounts
+      .filter((a) => a && typeof a === "object" && typeof a.appid === "string")
+      .map((a, idx) => ({
+        id: typeof a.id === "string" && a.id.trim() ? a.id.trim() : `mp-${idx + 1}`,
+        name: typeof a.name === "string" && a.name.trim() ? a.name.trim() : `公众号 ${idx + 1}`,
+        appid: a.appid.trim(),
+        secret: typeof a.secret === "string" ? a.secret.trim() : "",
+      }));
+    const legacyLinkStyle =
+      typeof rawWeChat.linkFootnotes === "boolean"
+        ? rawWeChat.linkFootnotes
+          ? "footnote"
+          : "inline"
+        : DEFAULT_SETTINGS.wechatOptions.linkStyle;
+    const resolvedLinkStyle =
+      rawWeChat.linkStyle === "inline" || rawWeChat.linkStyle === "footnote"
+        ? rawWeChat.linkStyle
+        : legacyLinkStyle;
+    const resolvedEmbedStyle =
+      rawWeChat.embedStyle === "content" ||
+      rawWeChat.embedStyle === "quote" ||
+      rawWeChat.embedStyle === "card"
+        ? rawWeChat.embedStyle
+        : DEFAULT_SETTINGS.wechatOptions.embedStyle;
+    const mergedWeChatOptions: VaultPilotSettings["wechatOptions"] = {
       ...DEFAULT_SETTINGS.wechatOptions,
-      ...(saved?.wechatOptions ?? {}),
+      ...rawWeChat,
+      headingStyle: validWeChatHeadingStyles.has(String(rawWeChat.headingStyle))
+        ? (rawWeChat.headingStyle as VaultPilotSettings["wechatOptions"]["headingStyle"])
+        : DEFAULT_SETTINGS.wechatOptions.headingStyle,
+      linkStyle: resolvedLinkStyle,
+      linkFootnotes: resolvedLinkStyle === "footnote",
+      embedStyle: resolvedEmbedStyle,
+      highlightTheme: validWeChatHighlights.has(String(rawWeChat.highlightTheme))
+        ? (rawWeChat.highlightTheme as VaultPilotSettings["wechatOptions"]["highlightTheme"])
+        : DEFAULT_SETTINGS.wechatOptions.highlightTheme,
+      fontSizePx:
+        typeof rawWeChat.fontSizePx === "number" && Number.isFinite(rawWeChat.fontSizePx)
+          ? Math.min(20, Math.max(13, rawWeChat.fontSizePx))
+          : DEFAULT_SETTINGS.wechatOptions.fontSizePx,
+      baseCSS:
+        typeof rawWeChat.baseCSS === "string"
+          ? rawWeChat.baseCSS
+          : DEFAULT_SETTINGS.wechatOptions.baseCSS,
+      expertSettingsNote:
+        typeof rawWeChat.expertSettingsNote === "string"
+          ? rawWeChat.expertSettingsNote
+          : DEFAULT_SETTINGS.wechatOptions.expertSettingsNote,
+      watermarkImage:
+        typeof rawWeChat.watermarkImage === "string"
+          ? rawWeChat.watermarkImage
+          : DEFAULT_SETTINGS.wechatOptions.watermarkImage,
+      postPublishChoice:
+        typeof rawWeChat.postPublishChoice === "string"
+          ? rawWeChat.postPublishChoice
+          : DEFAULT_SETTINGS.wechatOptions.postPublishChoice,
+      mathSyntax:
+        rawWeChat.mathSyntax === "asciimath" ? "asciimath" : "latex",
+      excalidrawToPNG: Boolean(rawWeChat.excalidrawToPNG),
+      imageFrameConfig:
+        rawWeChat.imageFrameConfig && typeof rawWeChat.imageFrameConfig === "object"
+          ? rawWeChat.imageFrameConfig
+          : null,
+      accounts: normalizedAccounts,
+      activeAccountId:
+        typeof rawWeChat.activeAccountId === "string" &&
+        normalizedAccounts.some((a) => a.id === rawWeChat.activeAccountId)
+          ? rawWeChat.activeAccountId
+          : normalizedAccounts[0]?.id ?? "",
     };
 
     const secretVaultFolder =
@@ -2433,12 +2675,29 @@ export default class VaultPilotPlugin extends Plugin {
 
   async openWeChatPublisherView(): Promise<void> {
     const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_WECHAT_PUBLISHER);
-    let leaf = leaves[0];
+    let leaf: WorkspaceLeaf | null = leaves[0] ?? null;
+    if (leaf && leaf.getRoot?.() !== this.app.workspace.rightSplit) {
+      leaf.detach();
+      leaf = null;
+    }
     if (!leaf) {
-      leaf = this.app.workspace.getLeaf(true);
+      leaf = this.app.workspace.getRightLeaf(false) ?? this.app.workspace.getLeaf(true);
       await leaf.setViewState({ type: VIEW_TYPE_WECHAT_PUBLISHER, active: true });
     }
+    this.app.workspace.rightSplit?.expand?.();
     await this.app.workspace.revealLeaf(leaf);
+  }
+
+  openImageBgModal(): void {
+    new ImageBgModal(this.app, this).open();
+  }
+
+  openWechatManagerModal(): void {
+    new WechatManagerModal(this.app, this).open();
+  }
+
+  openWidgetsModal(): void {
+    new WidgetsModal(this.app).open();
   }
 
   async openSecretVault(): Promise<void> {
@@ -2483,6 +2742,10 @@ export default class VaultPilotPlugin extends Plugin {
 
   openQuickCapture(initialType: CaptureTypeId = "memo"): void {
     new QuickCaptureModal(this, initialType).open();
+  }
+
+  openArticleExtractorModal(initialInput = ""): void {
+    new ArticleExtractorModal(this, initialInput).open();
   }
 
   openSmartTriageForPath(path: string): void {

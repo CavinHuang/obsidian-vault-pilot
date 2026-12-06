@@ -204,7 +204,7 @@ export type VisualStyleId =
   | "warm-paper"
   | "pastel-aurora"
   | "midnight-indigo";
-export type HeroMode = "pixel" | "photo";
+export type HeroMode = "minimal" | "pixel" | "photo";
 export type GlassMode = "off" | "wallpaper-glass" | "window-mica" | "window-acrylic";
 export type GlassBackdropSource = "hero" | "aurora" | "custom";
 export type CornerStylePreset = "sharp" | "rounded" | "soft";
@@ -332,19 +332,97 @@ export interface AsrSettings {
 }
 
 export type WeChatThemeId =
+  | "obsidian-light"
   | "mason-green"
-  | "editorial-warm"
-  | "minimal-magazine"
+  | "apple-minimal"
   | "cobalt-tech"
-  | "mist-bamboo";
+  | "editorial-warm"
+  | "orange-heart"
+  | "minimal-magazine"
+  | "mist-bamboo"
+  | "violet-grace"
+  | "rose-editorial"
+  | "indigo-classic"
+  | "custom";
 
-export type WeChatHeadingStyle = "bar" | "center" | "numbered" | "clean";
+export type WeChatHighlightId =
+  | "xcode"
+  | "github"
+  | "github-dark"
+  | "atom-one-dark"
+  | "atom-one-light"
+  | "tokyo-night"
+  | "nord"
+  | "solarized-light";
+
+export type WeChatLinkStyle = "inline" | "footnote";
+export type WeChatEmbedStyle = "content" | "quote" | "card";
+export type WeChatHeadingStyle = "theme" | "bar" | "center" | "numbered" | "clean";
+export type WeChatMathSyntax = "latex" | "asciimath";
+export type WeChatImageBorderStyle = "none" | "light" | "dark" | "macos";
+export type WeChatWatermarkPosition =
+  | "bottom-right"
+  | "bottom-left"
+  | "top-right"
+  | "top-left"
+  | "center";
+
+export interface WeChatWatermarkConfig {
+  text: string;
+  font: string;
+  size: number;
+  color: string;
+  position: WeChatWatermarkPosition;
+  opacity: number;
+}
+
+export interface WeChatImageFrameConfig {
+  backgroundMode: "gradient" | "solid";
+  gradient: string;
+  solidColor: string;
+  direction: string;
+  padding: number;
+  backgroundRadius: number;
+  borderStyle: WeChatImageBorderStyle;
+  borderRadius: number;
+  showShadow: boolean;
+  watermark: WeChatWatermarkConfig;
+}
+
+export interface WeChatMpAccount {
+  id: string;
+  name: string;
+  appid: string;
+  secret: string;
+}
 
 export interface WeChatOptions {
   headingStyle: WeChatHeadingStyle;
   linkFootnotes: boolean;
   macCodeBlock: boolean;
   showFooterCard: boolean;
+  highlightTheme: WeChatHighlightId;
+  linkStyle: WeChatLinkStyle;
+  embedStyle: WeChatEmbedStyle;
+  lineNumber: boolean;
+  useFigcaption: boolean;
+  enableEmptyLine: boolean;
+  imageFrame: boolean;
+  fontSizePx: number;
+  relaxedLineHeight: boolean;
+  baseCSS: string;
+  customCssNote: string;
+  expertSettingsNote: string;
+  watermarkImage: string;
+  postPublishChoice: string;
+  mathSyntax: WeChatMathSyntax;
+  excalidrawToPNG: boolean;
+  imageFrameConfig: WeChatImageFrameConfig | null;
+  defaultAuthor: string;
+  footerBrand: string;
+  footerSub: string;
+  accounts: WeChatMpAccount[];
+  activeAccountId: string;
 }
 
 export type WXLinkLanguage = "system" | "en" | "zh" | "tw";

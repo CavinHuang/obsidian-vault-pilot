@@ -407,18 +407,18 @@ export class BilingualTranslateView extends ItemView {
   private updateStatusFromBlocks(): void {
     if (!this.currentFile) {
       this.statusEl.setText("请从任意英文 Markdown 笔记的菜单或右上角 Aa 面板中打开对照翻译");
-      this.progressFillEl.style.setProperty("--vp-translate-progress-width", "0%");
+      this.progressFillEl.className = "vp-translate-bar-fill";
       return;
     }
     const translatable = this.blocks.filter((b) => b.translatable);
     const done = translatable.filter((b) => b.translation.trim().length > 0).length;
     if (translatable.length === 0) {
       this.statusEl.setText("当前笔记没有可翻译的正文段落");
-      this.progressFillEl.style.setProperty("--vp-translate-progress-width", "100%");
+      this.progressFillEl.className = "vp-translate-bar-fill is-complete";
       return;
     }
     if (done === translatable.length) {
-      this.progressFillEl.style.setProperty("--vp-translate-progress-width", "100%");
+      this.progressFillEl.className = "vp-translate-bar-fill is-complete";
       this.statusEl.setText(
         this.cacheLoaded
           ? `已从本地缓存恢复译文（共 ${done} 段）· 可切换「纯中文 · 悬浮还原」或单段重译`
@@ -426,10 +426,11 @@ export class BilingualTranslateView extends ItemView {
       );
     } else if (done > 0) {
       const pct = Math.max(4, Math.round((done / translatable.length) * 100));
-      this.progressFillEl.style.setProperty("--vp-translate-progress-width", `${pct}%`);
+      this.progressFillEl.setCssProps({ "--vp-translate-progress-width": `${pct}%` });
+      this.progressFillEl.className = "vp-translate-bar-fill is-progressing";
       this.statusEl.setText(`已完成 ${done} / ${translatable.length} 段`);
     } else {
-      this.progressFillEl.style.setProperty("--vp-translate-progress-width", "0%");
+      this.progressFillEl.className = "vp-translate-bar-fill";
       this.statusEl.setText(
         this.plugin.aiProvider.isConfigured()
           ? `已解析 ${translatable.length} 个文本段落（媒体与代码块自动直通），点击「开始翻译」`
@@ -612,7 +613,7 @@ export class BilingualTranslateView extends ItemView {
     }
     this.syncAllChangedBlocks();
     this.syncToolbarState();
-    this.progressFillEl.style.setProperty("--vp-translate-progress-width", "4%");
+    this.progressFillEl.className = "vp-translate-bar-fill is-starting";
     this.statusEl.setText("正在分析全文结构并分批进行语境对齐翻译…");
 
     try {
@@ -626,7 +627,8 @@ export class BilingualTranslateView extends ItemView {
           this.blocks = blocks;
           this.syncAllChangedBlocks();
           const pct = Math.max(6, Math.round((currentBatch / Math.max(1, totalBatches)) * 100));
-          this.progressFillEl.style.setProperty("--vp-translate-progress-width", `${pct}%`);
+          this.progressFillEl.setCssProps({ "--vp-translate-progress-width": `${pct}%` });
+          this.progressFillEl.className = "vp-translate-bar-fill is-progressing";
           this.statusEl.setText(
             `正在翻译第 ${currentBatch} / ${totalBatches} 批（已完成 ${doneBlocks} / ${totalTranslatable} 段）…`
           );
@@ -638,7 +640,7 @@ export class BilingualTranslateView extends ItemView {
       this.blocks = res.blocks;
       this.translatedTitle = res.translatedTitle;
       this.syncAllChangedBlocks();
-      this.progressFillEl.style.setProperty("--vp-translate-progress-width", "100%");
+      this.progressFillEl.className = "vp-translate-bar-fill is-complete";
       const totalT = this.blocks.filter((b) => b.translatable).length;
       this.statusEl.setText(`对照翻译完成（共 ${totalT} 段，已自动缓存至本地）`);
       await this.saveCurrentToCache();

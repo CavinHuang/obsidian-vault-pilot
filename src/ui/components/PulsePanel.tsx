@@ -15,14 +15,19 @@ interface PulsePanelProps {
   plugin: VaultPilotPlugin;
   refreshSignal: number;
   onOpenFile: (path: string) => void;
+  subTab?: PulseSubTab;
+  onSubTabChange?: (next: PulseSubTab) => void;
+  scope?: PulseScope;
+  onScopeChange?: (next: PulseScope) => void;
+  hideTopbar?: boolean;
 }
 
-type PulseSubTab = "board" | "analytics" | "review";
+export type PulseSubTab = "board" | "analytics" | "review";
 
-const SUB_TABS: { id: PulseSubTab; label: string }[] = [
+export const PULSE_SUB_TABS: { id: PulseSubTab; label: string }[] = [
   { id: "board", label: "看板视图" },
-  { id: "analytics", label: "数据分析" },
   { id: "review", label: "知识复盘" },
+  { id: "analytics", label: "数据分析" },
 ];
 
 const RANGE_PILLS: { key: PulseRangeKey; label: string }[] = [
@@ -175,10 +180,19 @@ export const PulsePanel: React.FC<PulsePanelProps> = ({
   plugin,
   refreshSignal,
   onOpenFile,
+  subTab: controlledSubTab,
+  onSubTabChange,
+  scope: controlledScope,
+  onScopeChange,
+  hideTopbar = false,
 }) => {
-  const [subTab, setSubTab] = useState<PulseSubTab>("board");
+  const [internalSubTab, setInternalSubTab] = useState<PulseSubTab>("board");
   const [rangeKey, setRangeKey] = useState<PulseRangeKey>("30d");
-  const [scope, setScope] = useState<PulseScope>("all");
+  const [internalScope, setInternalScope] = useState<PulseScope>("all");
+  const subTab = controlledSubTab ?? internalSubTab;
+  const setSubTab = onSubTabChange ?? setInternalSubTab;
+  const scope = controlledScope ?? internalScope;
+  const setScope = onScopeChange ?? setInternalScope;
   const [metric, setMetric] = useState<PulseMetricKey>("score");
   const [localRefresh, setLocalRefresh] = useState(0);
 
@@ -592,68 +606,70 @@ export const PulsePanel: React.FC<PulsePanelProps> = ({
 
   return (
     <div className="vp-stack-lg vp-pulse-root">
-      {/* Top Sub-Navigation & Scope Controls */}
-      <div className="vp-pulse-topbar">
-        <div className="vp-segmented" role="tablist" aria-label="脉搏子视图">
-          {SUB_TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              className={`vp-segmented-btn ${subTab === t.id ? "is-active" : ""}`}
-              onClick={() => setSubTab(t.id)}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="vp-inline-flex">
-          <div className="vp-segmented" role="tablist" aria-label="统计口径">
-            <button
-              type="button"
-              className={`vp-segmented-btn ${scope === "reliable" ? "is-active" : ""}`}
-              onClick={() => setScope("reliable")}
-              title="仅统计插件实时监测到的可靠交互与写入记录"
-            >
-              范围: 可靠记录
-            </button>
-            <button
-              type="button"
-              className={`vp-segmented-btn ${scope === "all" ? "is-active" : ""}`}
-              onClick={() => setScope("all")}
-              title="包含基于文件历史修改时间补全的全量历史活动"
-            >
-              全部历史
-            </button>
+      {/* Top Sub-Navigation & Scope Controls (hidden when hosted in Workbench single-row dock) */}
+      {!hideTopbar && (
+        <div className="vp-pulse-topbar">
+          <div className="vp-segmented" role="tablist" aria-label="脉搏子视图">
+            {PULSE_SUB_TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className={`vp-segmented-btn ${subTab === t.id ? "is-active" : ""}`}
+                onClick={() => setSubTab(t.id)}
+              >
+                {t.label}
+              </button>
+            ))}
           </div>
 
-          <button
-            type="button"
-            className="vp-btn vp-btn-xs"
-            onClick={uiAction(() =>
-              plugin.openAICopilot({
-                prompt:
-                  "请基于我近期与今日的写作字数、专注番茄和完成任务，生成一份结构化的复盘洞察与明日改进建议。",
-                autoSend: true,
-                attachMit: true,
-              }), "操作失败，请重试并确认更改已保存")
-            }
-          >
-            <Icon name="sparkles" size={12} />
-            <span>AI 复盘</span>
-          </button>
+          <div className="vp-inline-flex">
+            <div className="vp-segmented" role="tablist" aria-label="统计口径">
+              <button
+                type="button"
+                className={`vp-segmented-btn ${scope === "reliable" ? "is-active" : ""}`}
+                onClick={() => setScope("reliable")}
+                title="仅统计插件实时监测到的可靠交互与写入记录"
+              >
+                范围: 可靠记录
+              </button>
+              <button
+                type="button"
+                className={`vp-segmented-btn ${scope === "all" ? "is-active" : ""}`}
+                onClick={() => setScope("all")}
+                title="包含基于文件历史修改时间补全的全量历史活动"
+              >
+                全部历史
+              </button>
+            </div>
 
-          <button
-            type="button"
-            className="vp-btn vp-btn-xs"
-            onClick={() => setLocalRefresh((n) => n + 1)}
-            title="刷新脉搏统计"
-          >
-            <Icon name="refresh-cw" size={12} />
-            <span>刷新</span>
-          </button>
+            <button
+              type="button"
+              className="vp-btn vp-btn-xs"
+              onClick={uiAction(() =>
+                plugin.openAICopilot({
+                  prompt:
+                    "请基于我近期与今日的写作字数、专注番茄和完成任务，生成一份结构化的复盘洞察与明日改进建议。",
+                  autoSend: true,
+                  attachMit: true,
+                }), "操作失败，请重试并确认更改已保存")
+              }
+            >
+              <Icon name="sparkles" size={12} />
+              <span>AI 复盘</span>
+            </button>
+
+            <button
+              type="button"
+              className="vp-btn vp-btn-xs"
+              onClick={() => setLocalRefresh((n) => n + 1)}
+              title="刷新脉搏统计"
+            >
+              <Icon name="refresh-cw" size={12} />
+              <span>刷新</span>
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Right-aligned Time Range Pills */}
       <div className="vp-pulse-rangebar">

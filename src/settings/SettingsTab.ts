@@ -2,6 +2,13 @@ import { uiAction } from "../utils/uiAction";
 import { App, normalizePath, Notice, Platform, PluginSettingTab, setIcon, Setting, TextComponent, TFile } from "obsidian";
 import type VaultPilotPlugin from "../main";
 import { getBuiltInArtwork } from "../assets/builtInArtwork";
+import {
+  getWeChatAccessToken,
+  hasQuickAddChoice,
+  isQuickAddAvailable,
+  WECHAT_HIGHLIGHT_LIST,
+  WECHAT_THEME_LIST,
+} from "../features/WeChatFormatter";
 import { DetectedAgentInfo } from "../ai/AgentDetector";
 import {
   ACCENT_PRESET_PALETTE,
@@ -27,6 +34,13 @@ import {
   SurfaceDepthPreset,
   VisualStyleId,
   WallpaperPositionPreset,
+  WeChatEmbedStyle,
+  WeChatHeadingStyle,
+  WeChatHighlightId,
+  WeChatLinkStyle,
+  WeChatMathSyntax,
+  WeChatMpAccount,
+  WeChatThemeId,
   WorkbenchWidthPreset,
   WXLinkAgentTriggerMode,
   WXLinkFetchScope,
@@ -1079,11 +1093,12 @@ export class VaultPilotSettingTab extends PluginSettingTab {
 
     new Setting(readBody)
       .setName("工作台头图模式（Hero Mode）")
-      .setDesc("选择像素灯塔插画，或从下方画廊挑选配图。内置款包含宽幅 Hero 和全屏阅读背景。")
+      .setDesc("极简顶栏适合全屏背景图；像素灯塔会在顶部无缝铺展插画；配图画廊则作为顶部横幅。")
       .addDropdown((d) =>
         d
+          .addOption("minimal", "极简顶栏（无头图 · 推荐搭配背景图）")
           .addOption("pixel", "像素灯塔（Crisp Pixel）")
-          .addOption("photo", "配图画廊")
+          .addOption("photo", "配图画廊（顶部横幅）")
           .setValue(s.readingTheme.heroMode ?? "pixel")
           .onChange(uiAction(async (val) => {
             await this.plugin.setHeroMode(val as HeroMode);
@@ -1093,12 +1108,37 @@ export class VaultPilotSettingTab extends PluginSettingTab {
 
     // Visual Hero Gallery Grid (shared image for both Hero and global background)
     const heroGalleryWrap = readBody.createDiv({ cls: "vp-hero-gallery-wrap" });
+    if (s.readingTheme.glassMode === "window-mica" || s.readingTheme.glassMode === "window-acrylic") {
+      const backdropHint = heroGalleryWrap.createDiv({ cls: "vp-glass-status-note is-warn" });
+      const hintIc = backdropHint.createSpan({ cls: "vp-svg-icon" });
+      setIcon(hintIc, "info");
+      backdropHint.createSpan({
+        text: "当前全局磨砂模式为桌面原生透底，所选配图仅作工作台封面；如需将配图作为全局背景，请将下方「全局磨砂模式」切换为「壁纸磨砂玻璃」。",
+      });
+    }
     const heroGalleryBar = heroGalleryWrap.createDiv({ cls: "vp-theme-subhead-row" });
     heroGalleryBar.createSpan({
       text: "封面与背景画廊（点击即刻同步应用）",
       cls: "vp-meta",
     });
     const heroPickerActions = heroGalleryBar.createDiv({ cls: "vp-inline-btn-group" });
+
+    const applyPickedHero = async (path: string): Promise<void> => {
+      s.heroAutoByTime = false;
+      s.bannerImagePath = path;
+      if (s.readingTheme.glassMode === "wallpaper-glass") {
+        s.readingTheme.glassBackdrop = "hero";
+        if (s.readingTheme.heroMode === "photo") {
+          s.readingTheme.heroMode = "minimal";
+        }
+      } else {
+        s.readingTheme.heroMode = "photo";
+      }
+      await this.plugin.saveSettings();
+      this.plugin.applyReadingTheme();
+      this.plugin.refreshOpenViews();
+      this.display();
+    };
 
     const heroModalBtn = heroPickerActions.createEl("button", {
       type: "button",
@@ -1110,15 +1150,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
         title: "选择或导入封面与背景图片",
         kind: "hero",
         currentPath: s.bannerImagePath,
-        onSelect: async (path) => {
-          s.heroAutoByTime = false;
-          s.bannerImagePath = path;
-          s.readingTheme.heroMode = "photo";
-          await this.plugin.saveSettings();
-          this.plugin.applyReadingTheme();
-          this.plugin.refreshOpenViews();
-          this.display();
-        },
+        onSelect: applyPickedHero,
       }).open();
     });
 
@@ -1138,13 +1170,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       if (!picked) return;
       const savedPath = await this.plugin.importLocalImageToVault(picked, "hero");
       if (savedPath) {
-        s.heroAutoByTime = false;
-        s.bannerImagePath = savedPath;
-        s.readingTheme.heroMode = "photo";
-        await this.plugin.saveSettings();
-        this.plugin.applyReadingTheme();
-        this.plugin.refreshOpenViews();
-        this.display();
+        await applyPickedHero(savedPath);
       }
     }));
 
@@ -1196,7 +1222,7 @@ export class VaultPilotSettingTab extends PluginSettingTab {
     }
 
     for (const item of heroCandidates) {
-      const active = s.bannerImagePath === item.path && s.readingTheme.heroMode === "photo";
+      const active = s.bannerImagePath === item.path;
       const card = heroGalleryGrid.createEl("button", {
         type: "button",
         cls: `vp-hero-thumb-card ${active ? "is-active" : ""}`,
@@ -1204,24 +1230,24 @@ export class VaultPilotSettingTab extends PluginSettingTab {
       const imgWrap = card.createDiv({ cls: "vp-hero-thumb-img" });
       imgWrap.createEl("img", { attr: { src: item.url, alt: item.label } });
       card.createDiv({ text: item.label, cls: "vp-hero-thumb-label" });
-      card.addEventListener("click", uiAction(async () => {
-        s.heroAutoByTime = false;
-        s.bannerImagePath = item.path;
-        s.readingTheme.heroMode = "photo";
-        await this.plugin.saveSettings();
-        this.plugin.applyReadingTheme();
-        this.plugin.refreshOpenViews();
-        this.display();
-      }));
+      card.addEventListener("click", uiAction(() => applyPickedHero(item.path)));
     }
+
+    const builtInPresetLabel = getBuiltInArtwork(s.bannerImagePath)
+      ? (s.heroPresets.find((preset) => preset.path === s.bannerImagePath)?.label ?? s.bannerImagePath)
+      : null;
 
     new Setting(readBody)
       .setName("封面与背景图片路径或 URL")
       .setDesc("Hero 与全局背景共用此图片；支持库内相对路径或远程 https:// 图片链接")
       .addText((t) =>
         t
-          .setPlaceholder(DEFAULT_SETTINGS.bannerImagePath)
-          .setValue(getBuiltInArtwork(s.bannerImagePath) ? "" : s.bannerImagePath)
+          .setPlaceholder(
+            builtInPresetLabel
+              ? `当前内置配图：${builtInPresetLabel}（输入库内路径或 https:// 可覆盖）`
+              : DEFAULT_SETTINGS.bannerImagePath
+          )
+          .setValue(builtInPresetLabel ? "" : s.bannerImagePath)
           .onChange(uiAction(async (val) => {
             s.bannerImagePath = val.trim();
             await this.plugin.saveSettings();
@@ -1242,22 +1268,24 @@ export class VaultPilotSettingTab extends PluginSettingTab {
         }))
       );
 
-    new Setting(readBody)
-      .setName("Hero 头图高度")
-      .setDesc("控制工作台顶部封面区的视觉高度")
-      .addDropdown((d) =>
-        d
-          .addOption("compact", "紧凑（144px · 最大化首屏内容）")
-          .addOption("standard", "标准（200px · 默认推荐）")
-          .addOption("tall", "宽阔画幅（280px · 沉浸风景展示）")
-          .setValue(s.readingTheme.heroHeight ?? "standard")
-          .onChange(uiAction(async (val) => {
-            s.readingTheme.heroHeight = val as HeroHeightPreset;
-            s.heroCompact = val === "compact";
-            await this.plugin.saveSettings();
-            this.plugin.refreshOpenViews();
-          }))
-      );
+    if ((s.readingTheme.heroMode ?? "pixel") !== "minimal") {
+      new Setting(readBody)
+        .setName("Hero 头图高度")
+        .setDesc("控制工作台顶部封面区的视觉高度")
+        .addDropdown((d) =>
+          d
+            .addOption("compact", "紧凑（144px · 最大化首屏内容）")
+            .addOption("standard", "标准（200px · 默认推荐）")
+            .addOption("tall", "宽阔画幅（280px · 沉浸风景展示）")
+            .setValue(s.readingTheme.heroHeight ?? "standard")
+            .onChange(uiAction(async (val) => {
+              s.readingTheme.heroHeight = val as HeroHeightPreset;
+              s.heroCompact = val === "compact";
+              await this.plugin.saveSettings();
+              this.plugin.refreshOpenViews();
+            }))
+        );
+    }
 
     if ((s.readingTheme.heroMode ?? "pixel") === "photo") {
       new Setting(readBody)
@@ -2653,6 +2681,453 @@ export class VaultPilotSettingTab extends PluginSettingTab {
           .onClick(() => {
             uiAction(() => this.plugin.rssService.clearCache())();
           })
+      );
+
+    // ===== NoteToMP WeChat Publisher Section =====
+    const wcBody = this.createSectionCard(
+      containerEl,
+      "send",
+      "公众号排版与发布（NoteToMP）",
+      "右侧实时预览面板、12 套主题、8 套代码高亮、全局 CSS 与多公众号草稿推送",
+      `${WECHAT_THEME_LIST.length} 套主题`,
+      "accent"
+    );
+
+    new Setting(wcBody)
+      .setName("NoteToMP 排版与管理工具")
+      .setDesc("停靠在编辑器右侧实时预览，或打开图片背景、草稿素材管理与样式小部件弹窗")
+      .addButton((b) =>
+        b
+          .setButtonText("打开排版面板")
+          .setCta()
+          .onClick(() => {
+            uiAction(() => this.plugin.openWeChatPublisherView())();
+          })
+      )
+      .addButton((b) =>
+        b.setButtonText("图片背景设置").onClick(() => {
+          this.plugin.openImageBgModal();
+        })
+      )
+      .addButton((b) =>
+        b.setButtonText("公众号内容管理").onClick(() => {
+          this.plugin.openWechatManagerModal();
+        })
+      )
+      .addButton((b) =>
+        b.setButtonText("样式小部件").onClick(() => {
+          this.plugin.openWidgetsModal();
+        })
+      );
+
+    new Setting(wcBody)
+      .setName("默认样式")
+      .setDesc("如果文章 Frontmatter 未指定 theme 字段，将使用这里的默认公众号排版主题")
+      .addDropdown((d) => {
+        for (const item of WECHAT_THEME_LIST) {
+          d.addOption(item.id, `${item.name} · ${item.subtitle}`);
+        }
+        d.setValue(s.wechatTheme).onChange(
+          uiAction(async (val) => {
+            s.wechatTheme = val as WeChatThemeId;
+            await this.plugin.saveSettings();
+            this.plugin.refreshOpenViews();
+          })
+        );
+      });
+
+    new Setting(wcBody)
+      .setName("代码高亮")
+      .setDesc("默认代码块高亮皮肤，也可在右侧面板「主题 ▾」菜单切换")
+      .addDropdown((d) => {
+        for (const h of WECHAT_HIGHLIGHT_LIST) {
+          d.addOption(h.id, h.name);
+        }
+        d.setValue(s.wechatOptions.highlightTheme || "xcode").onChange(
+          uiAction(async (val) => {
+            s.wechatOptions.highlightTheme = val as WeChatHighlightId;
+            await this.plugin.saveSettings();
+            this.plugin.refreshOpenViews();
+          })
+        );
+      });
+
+    new Setting(wcBody)
+      .setName("链接展示样式")
+      .setDesc("选择文内超链接在公众号中的渲染方式")
+      .addDropdown((d) =>
+        d
+          .addOption("footnote", "文末脚注（推荐，兼容公众号外链规则）")
+          .addOption("inline", "文内直链")
+          .setValue(s.wechatOptions.linkStyle || "footnote")
+          .onChange(
+            uiAction(async (val) => {
+              const linkStyle = val as WeChatLinkStyle;
+              s.wechatOptions.linkStyle = linkStyle;
+              s.wechatOptions.linkFootnotes = linkStyle === "footnote";
+              await this.plugin.saveSettings();
+              this.plugin.refreshOpenViews();
+            })
+          )
+      );
+
+    new Setting(wcBody)
+      .setName("文件嵌入展示样式")
+      .setDesc("Markdown ![[引用笔记]] 在渲染时的展现样式")
+      .addDropdown((d) =>
+        d
+          .addOption("content", "强嵌入：直接渲染被嵌入笔记正文")
+          .addOption("quote", "引用块样式")
+          .addOption("card", "卡片样式")
+          .setValue(s.wechatOptions.embedStyle || "content")
+          .onChange(
+            uiAction(async (val) => {
+              s.wechatOptions.embedStyle = val as WeChatEmbedStyle;
+              await this.plugin.saveSettings();
+              this.plugin.refreshOpenViews();
+            })
+          )
+      );
+
+    new Setting(wcBody)
+      .setName("二级标题风格")
+      .setDesc("覆盖或跟随当前主题的 H2 排版样式")
+      .addDropdown((d) =>
+        d
+          .addOption("theme", "随主题默认")
+          .addOption("bar", "左竖条装饰")
+          .addOption("center", "居中高亮")
+          .addOption("numbered", "数字序号")
+          .addOption("clean", "极简干净")
+          .setValue(s.wechatOptions.headingStyle || "bar")
+          .onChange(
+            uiAction(async (val) => {
+              s.wechatOptions.headingStyle = val as WeChatHeadingStyle;
+              await this.plugin.saveSettings();
+              this.plugin.refreshOpenViews();
+            })
+          )
+      );
+
+    new Setting(wcBody)
+      .setName("数学公式语法")
+      .setDesc("选择笔记中行内/块级数学公式所使用的默认语法标准")
+      .addDropdown((d) =>
+        d
+          .addOption("latex", "latex")
+          .addOption("asciimath", "asciimath")
+          .setValue(s.wechatOptions.mathSyntax || "latex")
+          .onChange(
+            uiAction(async (val) => {
+              s.wechatOptions.mathSyntax = val as WeChatMathSyntax;
+              await this.plugin.saveSettings();
+              this.plugin.refreshOpenViews();
+            })
+          )
+      );
+
+    new Setting(wcBody)
+      .setName("显示代码行号")
+      .setDesc("开启后代码块左侧显示逐行行号")
+      .addToggle((t) =>
+        t.setValue(Boolean(s.wechatOptions.lineNumber)).onChange(
+          uiAction(async (val) => {
+            s.wechatOptions.lineNumber = val;
+            await this.plugin.saveSettings();
+            this.plugin.refreshOpenViews();
+          })
+        )
+      );
+
+    new Setting(wcBody)
+      .setName("Mac 风格代码块标题栏")
+      .setDesc("在代码块顶部显示红/黄/绿三色圆点窗口装饰条")
+      .addToggle((t) =>
+        t.setValue(Boolean(s.wechatOptions.macCodeBlock)).onChange(
+          uiAction(async (val) => {
+            s.wechatOptions.macCodeBlock = val;
+            await this.plugin.saveSettings();
+            this.plugin.refreshOpenViews();
+          })
+        )
+      );
+
+    new Setting(wcBody)
+      .setName("保留 Markdown 多余空行")
+      .setDesc("开启后会把源码中的额外空行转换成间距空段落")
+      .addToggle((t) =>
+        t.setValue(Boolean(s.wechatOptions.enableEmptyLine)).onChange(
+          uiAction(async (val) => {
+            s.wechatOptions.enableEmptyLine = val;
+            await this.plugin.saveSettings();
+            this.plugin.refreshOpenViews();
+          })
+        )
+      );
+
+    new Setting(wcBody)
+      .setName("获取图片描述作为图注 (alt)")
+      .setDesc("在每张图片下方自动展示 Markdown 中的替代文字 / 图注")
+      .addToggle((t) =>
+        t.setValue(Boolean(s.wechatOptions.useFigcaption)).onChange(
+          uiAction(async (val) => {
+            s.wechatOptions.useFigcaption = val;
+            await this.plugin.saveSettings();
+            this.plugin.refreshOpenViews();
+          })
+        )
+      );
+
+    new Setting(wcBody)
+      .setName("Excalidraw 渲染为 PNG 图片")
+      .setDesc("导出与发布时自动将 Excalidraw 手绘图转换嵌入为高清 PNG")
+      .addToggle((t) =>
+        t.setValue(Boolean(s.wechatOptions.excalidrawToPNG)).onChange(
+          uiAction(async (val) => {
+            s.wechatOptions.excalidrawToPNG = val;
+            await this.plugin.saveSettings();
+            this.plugin.refreshOpenViews();
+          })
+        )
+      );
+
+    new Setting(wcBody)
+      .setName("水印图片")
+      .setDesc("填写库内透明底 PNG 水印文件名或路径，上传正文图片时自动叠加到右下角")
+      .addText((t) =>
+        t
+          .setPlaceholder("请输入图片名称，如 watermark.png")
+          .setValue(s.wechatOptions.watermarkImage || "")
+          .onChange(
+            uiAction(async (val) => {
+              s.wechatOptions.watermarkImage = val.trim();
+              await this.plugin.saveSettings();
+            })
+          )
+      );
+
+    new Setting(wcBody)
+      .setName("图片圆角微阴影画框")
+      .setDesc("为正文图片自动添加柔和圆角与微阴影边框")
+      .addToggle((t) =>
+        t.setValue(Boolean(s.wechatOptions.imageFrame)).onChange(
+          uiAction(async (val) => {
+            s.wechatOptions.imageFrame = val;
+            await this.plugin.saveSettings();
+            this.plugin.refreshOpenViews();
+          })
+        )
+      );
+
+    new Setting(wcBody)
+      .setName("舒展阅读行距（1.95×）")
+      .setDesc("提高正文行高与段落呼吸感，适合长文深度阅读")
+      .addToggle((t) =>
+        t.setValue(Boolean(s.wechatOptions.relaxedLineHeight)).onChange(
+          uiAction(async (val) => {
+            s.wechatOptions.relaxedLineHeight = val;
+            await this.plugin.saveSettings();
+            this.plugin.refreshOpenViews();
+          })
+        )
+      );
+
+    new Setting(wcBody)
+      .setName("展示文末专栏名片")
+      .setDesc("在文章末尾附加品牌引导卡片")
+      .addToggle((t) =>
+        t.setValue(Boolean(s.wechatOptions.showFooterCard)).onChange(
+          uiAction(async (val) => {
+            s.wechatOptions.showFooterCard = val;
+            await this.plugin.saveSettings();
+            this.plugin.refreshOpenViews();
+          })
+        )
+      );
+
+    new Setting(wcBody)
+      .setName("默认作者名称")
+      .setDesc("文章 Frontmatter 未填 author 时推送草稿使用的默认作者名")
+      .addText((t) =>
+        t
+          .setPlaceholder("例如：Cavinhuang")
+          .setValue(s.wechatOptions.defaultAuthor || "")
+          .onChange(
+            uiAction(async (val) => {
+              s.wechatOptions.defaultAuthor = val;
+              await this.plugin.saveSettings();
+              this.plugin.refreshOpenViews();
+            })
+          )
+      );
+
+    new Setting(wcBody)
+      .setName("全局 CSS 属性")
+      .setDesc("可用于覆盖全局字体、字号或行高，例如：line-height: 1.8; letter-spacing: 0.04em;")
+      .addTextArea((ta) => {
+        ta.setPlaceholder("line-height: 1.8;\nletter-spacing: 0.04em;")
+          .setValue(s.wechatOptions.baseCSS || "")
+          .onChange(
+            uiAction(async (val) => {
+              s.wechatOptions.baseCSS = val;
+              await this.plugin.saveSettings();
+              this.plugin.refreshOpenViews();
+            })
+          );
+        ta.inputEl.rows = 3;
+      });
+
+    new Setting(wcBody)
+      .setName("自定义 CSS 笔记路径（可选）")
+      .setDesc("填写库内包含 CSS 代码块的 Markdown 路径，渲染时自动注入 `.vp-mp` 作用域")
+      .addText((t) =>
+        t
+          .setPlaceholder("_workbench/wechat-custom.css.md")
+          .setValue(s.wechatOptions.customCssNote || "")
+          .onChange(
+            uiAction(async (val) => {
+              s.wechatOptions.customCssNote = val.trim();
+              await this.plugin.saveSettings();
+              this.plugin.refreshOpenViews();
+            })
+          )
+      );
+
+    new Setting(wcBody)
+      .setName("专家设置笔记")
+      .setDesc("填写包含 YAML frontmatter 映射配置的笔记路径，可自定义标题/封面/样式等字段别名")
+      .addText((t) =>
+        t
+          .setPlaceholder("请输入专家设置笔记路径")
+          .setValue(s.wechatOptions.expertSettingsNote || "")
+          .onChange(
+            uiAction(async (val) => {
+              s.wechatOptions.expertSettingsNote = val.trim();
+              await this.plugin.saveSettings();
+              this.plugin.refreshOpenViews();
+            })
+          )
+      );
+
+    const postPublishDefaultDesc =
+      "文章发布成功后自动调用 QuickAdd Choice，留空则不启用。需要先安装并启用 QuickAdd 插件。";
+    const postPublishSetting = new Setting(wcBody)
+      .setName("发布后处理")
+      .setDesc(postPublishDefaultDesc);
+
+    const updatePostPublishDesc = (choiceName: string) => {
+      const clean = choiceName.trim();
+      if (!clean) {
+        postPublishSetting.setDesc(postPublishDefaultDesc);
+        postPublishSetting.descEl.removeClass("mod-warning");
+        return;
+      }
+      if (!isQuickAddAvailable(this.app)) {
+        postPublishSetting.setDesc("未检测到 QuickAdd 插件，请先安装并启用 QuickAdd");
+        postPublishSetting.descEl.addClass("mod-warning");
+        return;
+      }
+      if (!hasQuickAddChoice(this.app, clean)) {
+        postPublishSetting.setDesc(`未找到名为「${clean}」的 QuickAdd Choice`);
+        postPublishSetting.descEl.addClass("mod-warning");
+        return;
+      }
+      postPublishSetting.setDesc(postPublishDefaultDesc);
+      postPublishSetting.descEl.removeClass("mod-warning");
+    };
+
+    postPublishSetting.addText((t) =>
+      t
+        .setPlaceholder("请输入 QuickAdd Choice 名称")
+        .setValue(s.wechatOptions.postPublishChoice || "")
+        .onChange(
+          uiAction(async (val) => {
+            const name = val.trim();
+            s.wechatOptions.postPublishChoice = name;
+            await this.plugin.saveSettings();
+            updatePostPublishDesc(name);
+          })
+        )
+    );
+    updatePostPublishDesc(s.wechatOptions.postPublishChoice || "");
+
+    const serializeAccounts = (list: WeChatMpAccount[]): string =>
+      list.map((a) => `${a.name}|${a.appid}|${a.secret}`).join("\n");
+
+    const parseAccountsText = (raw: string): WeChatMpAccount[] => {
+      const out: WeChatMpAccount[] = [];
+      const lines = raw
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      for (let i = 0; i < lines.length; i++) {
+        const parts = lines[i].split("|").map((p) => p.trim());
+        if (parts.length >= 2 && parts[1]) {
+          out.push({
+            id: `mp-${i + 1}-${parts[1].slice(0, 6)}`,
+            name: parts[0] || `公众号 ${i + 1}`,
+            appid: parts[1],
+            secret: parts[2] || "",
+          });
+        }
+      }
+      return out;
+    };
+
+    new Setting(wcBody)
+      .setName("公众号信息配置（多账号）")
+      .setDesc("每行一个账号，格式：公众号名称|AppID|AppSecret。保存后即可在右侧面板下拉切换并直推草稿箱（无第三方代理）")
+      .addTextArea((ta) => {
+        ta.setPlaceholder("我的公众号|wx1234567890abcdef|your_app_secret_here")
+          .setValue(serializeAccounts(s.wechatOptions.accounts))
+          .onChange(
+            uiAction(async (val) => {
+              const parsed = parseAccountsText(val);
+              s.wechatOptions.accounts = parsed;
+              if (!parsed.some((a) => a.id === s.wechatOptions.activeAccountId)) {
+                s.wechatOptions.activeAccountId = parsed[0]?.id ?? "";
+              }
+              await this.plugin.saveSettings();
+              this.plugin.refreshOpenViews();
+            })
+          );
+        ta.inputEl.rows = 3;
+      });
+
+    new Setting(wcBody)
+      .setName("公众号连通性检测")
+      .setDesc("验证当前选中公众号的 AppID / AppSecret 与本机 IP 白名单")
+      .addButton((b) =>
+        b
+          .setButtonText("测试当前公众号")
+          .onClick(
+            uiAction(async () => {
+              const list = s.wechatOptions.accounts;
+              const acc =
+                list.find((a) => a.id === s.wechatOptions.activeAccountId) ?? list[0];
+              if (!acc?.appid || !acc?.secret) {
+                new Notice("请先在上方填写有效的「名称|AppID|AppSecret」");
+                return;
+              }
+              await getWeChatAccessToken(acc.appid, acc.secret);
+              new Notice(`公众号「${acc.name}」接口连通正常！`);
+            })
+          )
+      )
+      .addButton((b) =>
+        b
+          .setButtonText("清空配置")
+          .setWarning()
+          .onClick(
+            uiAction(async () => {
+              s.wechatOptions.accounts = [];
+              s.wechatOptions.activeAccountId = "";
+              await this.plugin.saveSettings();
+              this.display();
+              this.plugin.refreshOpenViews();
+              new Notice("已清空公众号配置");
+            })
+          )
       );
   }
 }
