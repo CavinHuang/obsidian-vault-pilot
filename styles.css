@@ -7678,10 +7678,22 @@ body.vp-chrome-theme .view-header-nav-buttons .clickable-icon:hover {
 
 .vp-translate-bar-fill {
   height: 100%;
-  width: var(--vp-translate-progress-width, 0%);
+  width: 0%;
   border-radius: 999px;
   background: var(--vp-accent, var(--interactive-accent));
   transition: width 180ms ease;
+}
+
+.vp-translate-bar-fill.is-starting {
+  width: 4%;
+}
+
+.vp-translate-bar-fill.is-progressing {
+  width: var(--vp-translate-progress-width, 0%);
+}
+
+.vp-translate-bar-fill.is-complete {
+  width: 100%;
 }
 
 .vp-translate-output {

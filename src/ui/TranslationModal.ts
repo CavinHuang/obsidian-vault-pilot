@@ -290,7 +290,7 @@ export class TranslationModal extends Modal {
     this.translatedBody = "";
     this.articleTranslationComplete = false;
     this.previewTextarea.value = "";
-    this.progressFillEl.style.setProperty("--vp-translate-progress-width", "4%");
+    this.progressFillEl.className = "vp-translate-bar-fill is-starting";
     this.renderRunButton();
     this.syncActionButtons();
 
@@ -314,7 +314,7 @@ export class TranslationModal extends Modal {
         if (this.isClosed) return;
         this.translatedBody = result;
         this.previewTextarea.value = result;
-        this.progressFillEl.style.setProperty("--vp-translate-progress-width", "100%");
+        this.progressFillEl.className = "vp-translate-bar-fill is-complete";
         this.statusEl.setText("翻译完成，可编辑后插入或替换选中文本");
       } else {
         this.originalRaw = await this.plugin.app.vault.read(this.config.file);
@@ -328,7 +328,8 @@ export class TranslationModal extends Modal {
           onProgress: ({ current, total, partialMarkdown }) => {
             if (this.isClosed) return;
             const pct = Math.max(6, Math.round((current / Math.max(1, total)) * 100));
-            this.progressFillEl.style.setProperty("--vp-translate-progress-width", `${pct}%`);
+            this.progressFillEl.setCssProps({ "--vp-translate-progress-width": `${pct}%` });
+            this.progressFillEl.className = "vp-translate-bar-fill is-progressing";
             this.statusEl.setText(`正在翻译第 ${current} / ${total} 段（共 ${total} 段）…`);
             this.translatedBody = partialMarkdown;
             this.previewTextarea.value = partialMarkdown;
@@ -340,7 +341,7 @@ export class TranslationModal extends Modal {
         this.translatedTitle = res.translatedTitle;
         this.articleTranslationComplete = !ac.signal.aborted;
         this.previewTextarea.value = res.markdown;
-        this.progressFillEl.style.setProperty("--vp-translate-progress-width", "100%");
+        this.progressFillEl.className = "vp-translate-bar-fill is-complete";
         this.statusEl.setText(`全文翻译完成（共 ${res.chunkCount} 段），可检查或微调后保存`);
       }
     } catch (err) {
