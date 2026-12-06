@@ -236,6 +236,28 @@ function readFeedState(value: unknown, invalid: () => void): RssFeedFetchState |
   return state;
 }
 
+const SENSITIVE_QUERY_KEY_RE =
+  /^(?:access_token|id_token|refresh_token|auth_token|api_key|apikey|token|secret|password|passwd|pwd|auth|authorization|sig|signature|jwt|session|session_id|x-amz-signature|x-amz-credential)$/i;
+
+/**
+ * Validates whether a URL can be safely routed through the Jina Reader fallback.
+ * Blocks local/private hosts, credentials, and sensitive query parameters, while
+ * allowing normal public query params and stripping URL hash fragments.
+ */
+export function buildSafeJinaFallbackUrl(parsedUrl: URL): string | null {
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") return null;
+  const hostname = parsedUrl.hostname.replace(/\.$/, "").toLowerCase();
+  if (!hostname.includes(".") || isIP(hostname)) return null;
+  if (/\.(?:local|localhost|internal|lan|home\.arpa)$/i.test(hostname)) return null;
+  if (parsedUrl.username || parsedUrl.password) return null;
+  for (const key of parsedUrl.searchParams.keys()) {
+    if (SENSITIVE_QUERY_KEY_RE.test(key)) return null;
+  }
+  const sanitized = new URL(parsedUrl.toString());
+  sanitized.hash = "";
+  return sanitized.toString();
+}
+
 export function parseQiaomuSourceUrl(url: string): string | null {
   const m = (url || "").trim().match(/^qiaomu:\/\/source\/([a-zA-Z0-9._-]+)\/?$/i);
   return m ? m[1] : null;
@@ -1944,10 +1966,9 @@ export class RssService {
       // fall through to Jina Reader fallback
     }
 
-    const hostname = parsedUrl.hostname.replace(/\.$/, "");
-    if (hostname.includes(".") && !isIP(hostname) && !/\.(?:local|localhost|internal|lan|home\.arpa)$/.test(hostname) &&
-        !parsedUrl.username && !parsedUrl.password && !parsedUrl.search && !parsedUrl.hash) {
-      const jina = await fetchJinaMarkdown(cleanUrl, fetcher, {
+    const jinaUrl = buildSafeJinaFallbackUrl(parsedUrl);
+    if (jinaUrl) {
+      const jina = await fetchJinaMarkdown(jinaUrl, fetcher, {
         timeoutMs: 12_000,
         imageTokenMode: "markdown",
       });

@@ -719,39 +719,59 @@ export class TranslationService {
         contextLines.push(`上一段译文结尾（供衔接语气与术语，无需重复翻译）：\n${rollingTail}`);
       }
 
-      const userPrompt = [
+      const baseUserPrompt = [
         contextLines.join("\n\n"),
         "请翻译以下本段正文内容：",
         "",
         protectedText,
       ].join("\n\n");
 
-      let chunkAcc = "";
-      const rawReply = await this.ai.streamChat(
-        [{ role: "user", content: userPrompt }],
-        (delta) => {
-          chunkAcc += delta;
-          const partialCurrent = cleanAiOutput(restoreMarkdownTokens(chunkAcc, tokens));
-          const previewBody = this.assembleBody(
-            chunks.slice(0, i + 1),
-            [...translatedChunks, partialCurrent],
-            Boolean(opts.bilingual)
-          );
-          opts.onProgress?.({
-            current: i + 1,
-            total: chunks.length,
-            partialMarkdown: previewBody,
-          });
-        },
-        {
-          systemPrompt,
-          temperature: 0.2,
-          signal: opts.signal,
-        }
-      );
+      const retryHint =
+        tokens.length > 0
+          ? `\n\n【重要提醒】上一次输出遗漏了受保护占位符，请务必原样保留全部占位符：${tokens
+              .map((_, idx) => `@@VP_T${idx}@@`)
+              .join("、")}`
+          : "\n\n【重要提醒】上一次输出为空，请完整输出本段中文译文。";
 
-      const reply = rawReply || chunkAcc;
-      if (!reply.trim() || tokens.some((_, index) => !reply.includes(`@@VP_T${index}@@`))) {
+      let reply = "";
+      let isComplete = false;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (opts.signal?.aborted) {
+          const err = new Error("已停止生成");
+          err.name = "AbortError";
+          throw err;
+        }
+        const userPrompt = attempt === 0 ? baseUserPrompt : `${baseUserPrompt}${retryHint}`;
+        let chunkAcc = "";
+        const rawReply = await this.ai.streamChat(
+          [{ role: "user", content: userPrompt }],
+          (delta) => {
+            chunkAcc += delta;
+            const partialCurrent = cleanAiOutput(restoreMarkdownTokens(chunkAcc, tokens));
+            const previewBody = this.assembleBody(
+              chunks.slice(0, i + 1),
+              [...translatedChunks, partialCurrent],
+              Boolean(opts.bilingual)
+            );
+            opts.onProgress?.({
+              current: i + 1,
+              total: chunks.length,
+              partialMarkdown: previewBody,
+            });
+          },
+          {
+            systemPrompt,
+            temperature: 0.2,
+            signal: opts.signal,
+          }
+        );
+
+        reply = rawReply || chunkAcc;
+        isComplete = Boolean(reply.trim()) && tokens.every((_, index) => reply.includes(`@@VP_T${index}@@`));
+        if (isComplete) break;
+      }
+
+      if (!isComplete) {
         throw new Error("模型返回的译文不完整，缺少正文、代码或媒体内容，请重试");
       }
       const finalChunk = cleanAiOutput(restoreMarkdownTokens(reply, tokens));

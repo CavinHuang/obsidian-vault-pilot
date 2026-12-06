@@ -111,6 +111,21 @@ function inferMimeFromNameOrHeader(nameOrUrl: string, contentType?: string): str
   return "image/png";
 }
 
+/**
+ * Extracts vault-lookup candidate paths from a relative image src, decoding
+ * percent-encoded characters safely without throwing on malformed sequences.
+ */
+export function extractRelativeImagePathCandidates(rawSrc: string): string[] {
+  const relativePath = rawSrc.split(/[?#]/)[0];
+  if (!relativePath) return [];
+  try {
+    const decoded = decodeURIComponent(relativePath);
+    return decoded !== relativePath ? [decoded, relativePath] : [relativePath];
+  } catch {
+    return [relativePath];
+  }
+}
+
 function findVaultImageFile(app: App, img: HTMLImageElement, sourcePath: string): TFile | null {
   const candidates: string[] = [];
   const embedSrc = img.closest(".internal-embed")?.getAttribute("src")?.trim();
@@ -123,8 +138,7 @@ function findVaultImageFile(app: App, img: HTMLImageElement, sourcePath: string)
       const decodedPath = decodeURIComponent(urlObj.pathname).replace(/^\/+/, "");
       if (decodedPath) candidates.push(decodedPath);
     } catch {
-      const relativePath = rawSrc.split(/[?#]/)[0];
-      if (relativePath) candidates.push(relativePath);
+      candidates.push(...extractRelativeImagePathCandidates(rawSrc));
     }
   }
 

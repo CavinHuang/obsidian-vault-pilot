@@ -68,3 +68,40 @@ test("translation cache preserves concurrent results and snapshots the source be
   assert.equal((await cache.get("a.md", "faithful"))?.blocks[0].translation, "第一篇");
   assert.equal((await cache.get("b.md", "faithful"))?.blocks[0].translation, "第二篇");
 });
+
+test("article translation retries a chunk once when a protected placeholder is dropped", async () => {
+  const markdown = "Intro text.\n\n![diagram](assets/diagram.png)\n\nClosing text.";
+  let calls = 0;
+  const service = new TranslationService({
+    async streamChat(messages) {
+      calls++;
+      if (calls === 1) {
+        return "引言正文。\n\n结语正文。";
+      }
+      assert.ok(messages[0].content.includes("@@VP_T0@@"));
+      return "引言正文。\n\n@@VP_T0@@\n\n结语正文。";
+    },
+  });
+
+  const result = await service.translateArticle(markdown, { title: "Demo", style: "faithful" });
+  assert.equal(calls, 2);
+  assert.ok(result.markdown.includes("![diagram](assets/diagram.png)"));
+  assert.ok(result.markdown.includes("引言正文。"));
+});
+
+test("article translation throws after retry if a protected placeholder is still missing", async () => {
+  const markdown = "Intro text.\n\n![diagram](assets/diagram.png)";
+  let calls = 0;
+  const service = new TranslationService({
+    async streamChat() {
+      calls++;
+      return "引言正文。";
+    },
+  });
+
+  await assert.rejects(
+    () => service.translateArticle(markdown, { title: "Demo", style: "faithful" }),
+    /模型返回的译文不完整/
+  );
+  assert.equal(calls, 2);
+});
